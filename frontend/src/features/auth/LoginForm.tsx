@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import type { User } from '@/entities/user/model'
@@ -73,6 +74,16 @@ export function LoginForm({ onSubmit }: LoginFormProps) {
       <Button type="submit" loading={loginMutation.isPending}>
         Войти
       </Button>
+
+      <p className="text-sm text-muted-strong">
+        Забыли пароль?{' '}
+        <Link
+          className="inline-flex min-h-11 items-center font-medium text-moss-600 underline"
+          to="/forgot-password"
+        >
+          Восстановить
+        </Link>
+      </p>
     </form>
   )
 }
