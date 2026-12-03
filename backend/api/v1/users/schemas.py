@@ -111,3 +111,20 @@ class PasswordChangeRequest(BaseModel):
 	@field_validator('new_password')
 	def password_strength(cls, v: str) -> str:
 		return validate_password_strength(v)
+
+
+class ForgotPasswordRequest(BaseModel):
+	email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+	token: str
+	new_password: str
+
+
+class VerifyEmailRequest(BaseModel):
+	token: str
+
+
+class ForgotPasswordResponse(BaseModel):
+	detail: str
