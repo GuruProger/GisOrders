@@ -70,6 +70,67 @@ export function useRegister() {
   })
 }
 
+export interface ForgotPasswordPayload {
+  email: string
+}
+
+export interface ResetPasswordPayload {
+  token: string
+  new_password: string
+}
+
+export interface VerifyEmailPayload {
+  token: string
+}
+
+/** Запрашивает инструкцию по сбросу пароля на указанный email. */
+export async function forgotPassword(email: string): Promise<{ detail: string }> {
+  const { data } = await apiRequest<{ detail: string }>('/users/forgot-password', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ email }),
+  })
+
+  return data
+}
+
+/** Сбрасывает пароль по одноразовому токену из ссылки в письме. */
+export async function resetPassword(token: string, newPassword: string): Promise<void> {
+  await apiRequest<null>('/users/reset-password', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ token, new_password: newPassword }),
+  })
+}
+
+/** Подтверждает email по токену из письма. */
+export async function verifyEmail(token: string): Promise<void> {
+  await apiRequest<null>('/users/verify-email', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ token }),
+  })
+}
+
+export function useForgotPassword() {
+  return useMutation({
+    mutationFn: (email: string) => forgotPassword(email),
+  })
+}
+
+export function useResetPassword() {
+  return useMutation({
+    mutationFn: ({ token, new_password }: ResetPasswordPayload) =>
+      resetPassword(token, new_password),
+  })
+}
+
+export function useVerifyEmail() {
+  return useMutation({
+    mutationFn: (token: string) => verifyEmail(token),
+  })
+}
+
 /** Human-readable message for a mutation failure, or `null` on success. */
 export function mutationErrorMessage(error: unknown, fallback: string): string | null {
   if (!error) return null
