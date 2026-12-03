@@ -18,6 +18,8 @@ from .models import Order, OrderProposal, OrderStatus, ProposalStatus
 from .normalization import normalize_tree_type
 from .schemas import OrderCreate, OrderFilters, OrderProposalCreate
 
+from api.v1.ws.event_bus import event_bus
+
 logger = logging.getLogger(__name__)
 
 
@@ -311,6 +313,14 @@ class OrderService:
 		
 		try:
 			await session.flush()
+			await event_bus.publish(
+				str(order.id),
+				{
+					"type": "order.closed",
+					"order_id": order.id,
+					"customer_id": order.customer_id,
+				},
+			)
 			await session.refresh(order)
 			await OrderService._attach_proposals_count(session, [order])
 			return order
@@ -322,7 +332,7 @@ class OrderService:
 				resource="order",
 				resource_id=order_id,
 			)
-	
+
 	@staticmethod
 	async def _close_order_chats(session: AsyncSession, order_id: int) -> None:
 		from ..chat.models import Chat
@@ -415,7 +425,26 @@ class OrderService:
 		order.accepted_proposal_id = proposal.id
 		order.status = OrderStatus.ASSIGNED
 		proposal.status = ProposalStatus.ACCEPTED
-		
+
+		await event_bus.publish(
+			str(order.id),
+			{
+				"type": "order.assigned",
+				"order_id": order.id,
+				"accepted_proposal_id": order.accepted_proposal_id,
+				"executor_id": proposal.executor_id,
+			},
+		)
+		await event_bus.publish(
+			str(order.id),
+			{
+				"type": "proposal.accepted",
+				"proposal_id": proposal.id,
+				"order_id": order.id,
+				"executor_id": proposal.executor_id,
+			},
+		)
+
 		await session.execute(
 			update(OrderProposal)
 			.where(
@@ -594,7 +623,17 @@ class OrderProposalService:
 		)
 		session.add(chat)
 		await session.flush()
-		
+
+		await event_bus.publish(
+			str(order_id),
+			{
+				"type": "proposal.created",
+				"proposal_id": proposal.id,
+				"order_id": order_id,
+				"executor_id": executor_id,
+			},
+		)
+
 		# Если есть сообщение в предложении, добавляем его как первое сообщение в чат
 		if proposal_data.message:
 			first_message = Message(

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, false, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core.database import Base
@@ -20,6 +20,11 @@ class User(Base):
 	phone_number: Mapped[str] = mapped_column(String, nullable=True, unique=True, index=True)
 	is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
 	is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+	is_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+	email_verification_token: Mapped[Optional[str]] = mapped_column(String, nullable=True, unique=True, index=True)
+	email_verification_expires: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+	password_reset_token: Mapped[Optional[str]] = mapped_column(String, nullable=True, unique=True, index=True)
+	password_reset_expires: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 	
 	# Связи с Order
 	orders_as_customer: Mapped[List["Order"]] = relationship(

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.auth import create_access_token
+from core.auth import create_access_token, get_password_hash
 from core.config import settings
 from core.database import db_helper
 from core.errors import (
@@ -20,14 +20,18 @@ from core.security import get_current_active_user
 
 from .models import User
 from .schemas import (
+	ForgotPasswordRequest,
+	ForgotPasswordResponse,
 	LoginRequest,
 	PasswordChangeRequest,
 	RefreshRequest,
+	ResetPasswordRequest,
 	Token,
 	UserCreate,
 	UserPublicResponse,
 	UserResponse,
 	UserUpdate,
+	VerifyEmailRequest,
 )
 from .services import RefreshTokenService, UserService
 
@@ -40,6 +44,10 @@ login_limiter = build_rate_limiter(
 register_limiter = build_rate_limiter(
 	limit=settings.register_rate_limit,
 	window_seconds=settings.register_rate_window_seconds,
+)
+forgot_password_limiter = build_rate_limiter(
+	limit=5,
+	window_seconds=3600,
 )
 
 
@@ -175,6 +183,81 @@ async def logout(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 ):
 	await RefreshTokenService.revoke(session, data.refresh_token)
+
+
+@router.post(
+	"/forgot-password",
+	response_model=ForgotPasswordResponse,
+	summary="Сброс пароля: запросить токен",
+	description=(
+		"Если пользователь с таким email существует, генерирует токен сброса пароля "
+		"и отправляет его (в dev режиме токен пишется в лог вместо SMTP). "
+		"Не раскрывает, зарегистрирован ли email."
+	),
+)
+async def forgot_password(
+		data: ForgotPasswordRequest,
+		request: Request,
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+):
+	await _enforce_rate_limit(
+		forgot_password_limiter,
+		_rate_limit_key(request, "forgot_password", str(data.email)),
+	)
+	user = await UserService.get_user_by_email(session, str(data.email))
+	if user:
+		token = await UserService.create_password_reset_token(session, user)
+		RefreshTokenService.send_password_reset_email(str(data.email), token)
+	return ForgotPasswordResponse(
+		detail="Если email существует, инструкции по сбросу пароля отправлены на указанный адрес"
+	)
+
+
+@router.post(
+	"/reset-password",
+	status_code=status.HTTP_200_OK,
+	summary="Сброс пароля: установить новый пароль",
+	description=(
+		"Проверяет токен сброса пароля, устанавливает новый пароль, "
+		"инвалидирует токен и отзывает все refresh-токены пользователя."
+	),
+)
+async def reset_password(
+		data: ResetPasswordRequest,
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+):
+	user = await UserService.verify_password_reset_token(session, data.token)
+	if user is None:
+		raise AuthenticationError(
+			"Недействительный или истёкший токен сброса пароля",
+			code="password_reset_token_invalid",
+		)
+	user.hashed_password = get_password_hash(data.new_password)
+	await UserService.consume_password_reset_token(session, user)
+	# Смена пароля отменяет все существующие сессии пользователя.
+	await RefreshTokenService.revoke_all_for_user(session, user.id)
+	await session.flush()
+	return {"detail": "Пароль успешно изменён"}
+
+
+@router.post(
+	"/verify-email",
+	status_code=status.HTTP_200_OK,
+	summary="Подтверждение email",
+	description="Проверяет токен верификации и подтверждает email пользователя",
+)
+async def verify_email(
+		data: VerifyEmailRequest,
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+):
+	user = await UserService.verify_email_verification_token(session, data.token)
+	if user is None:
+		raise AuthenticationError(
+			"Недействительный или истёкший токен подтверждения email",
+			code="email_verification_token_invalid",
+		)
+	await UserService.confirm_email(session, user)
+	return {"detail": "Email успешно подтверждён"}
 
 
 @router.get(
