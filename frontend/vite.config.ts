@@ -38,4 +38,32 @@ export default defineConfig({
       '/media': 'http://127.0.0.1:8000',
     },
   },
+  build: {
+    chunkSizeWarningLimit: 400,
+    rollupOptions: {
+      output: {
+        manualChunks: (moduleId) => {
+          if (
+            moduleId.includes('node_modules/react') ||
+            moduleId.includes('node_modules/react-dom') ||
+            moduleId.includes('node_modules/react-router')
+          ) {
+            return 'vendor-react'
+          }
+          if (
+            moduleId.includes('node_modules/leaflet') ||
+            moduleId.includes('node_modules/@react-leaflet') ||
+            moduleId.includes('node_modules/react-leaflet') ||
+            moduleId.includes('node_modules/leaflet.markercluster')
+          ) {
+            return 'vendor-map'
+          }
+          if (moduleId.includes('node_modules/@tanstack/react-query')) {
+            return 'vendor-query'
+          }
+          return undefined
+        },
+      },
+    },
+  },
 })
