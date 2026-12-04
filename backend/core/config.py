@@ -79,6 +79,8 @@ class Settings(BaseSettings):
 	login_rate_window_seconds: int = 60
 	register_rate_limit: int = 5
 	register_rate_window_seconds: int = 3600
+	forgot_password_rate_limit: int = 5
+	forgot_password_rate_window_seconds: int = 3600
 	
 	# VAPID для Web Push уведомлений
 	vapid_public_key: str | None = Field(default=None, alias="VAPID_PUBLIC_KEY")

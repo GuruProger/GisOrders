@@ -48,8 +48,8 @@ register_limiter = build_rate_limiter(
 	window_seconds=settings.register_rate_window_seconds,
 )
 forgot_password_limiter = build_rate_limiter(
-	limit=5,
-	window_seconds=3600,
+	limit=settings.forgot_password_rate_limit,
+	window_seconds=settings.forgot_password_rate_window_seconds,
 )
 
 push_subscribe_limiter = build_rate_limiter(
