@@ -137,3 +137,42 @@ export function mutationErrorMessage(error: unknown, fallback: string): string |
   if (error instanceof ApiError) return error.message
   return fallback
 }
+
+/** Web Push subscription payload sent to the backend. */
+export interface PushSubscriptionPayload {
+  endpoint: string
+  p256dh_key: string
+  auth_key: string
+  user_agent: string | null
+}
+
+/** Subscribe the current user to Web Push notifications. */
+export async function subscribePush(
+  payload: PushSubscriptionPayload,
+): Promise<void> {
+  await apiRequest<null>('/users/push/subscribe', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(payload),
+  })
+}
+
+/** Unsubscribe the current user from Web Push notifications. */
+export async function unsubscribePush(endpoint: string): Promise<void> {
+  await apiRequest<null>(
+    `/users/push/subscribe?endpoint=${encodeURIComponent(endpoint)}`,
+    { method: 'DELETE', headers: JSON_HEADERS },
+  )
+}
+
+export function useSubscribePush() {
+  return useMutation({
+    mutationFn: (payload: PushSubscriptionPayload) => subscribePush(payload),
+  })
+}
+
+export function useUnsubscribePush() {
+  return useMutation({
+    mutationFn: (endpoint: string) => unsubscribePush(endpoint),
+  })
+}

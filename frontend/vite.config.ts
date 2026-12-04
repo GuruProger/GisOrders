@@ -10,7 +10,10 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
+      injectRegister: false,
+      // `push-sw.js` is a custom service worker (Web Push support) served from
+      // /public/push-sw.js and registered manually in src/app/providers.tsx.
+      includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'push-sw.js'],
       manifest: {
         name: 'GisOrders',
         short_name: 'GisOrders',
@@ -23,10 +26,6 @@ export default defineConfig({
           { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
         ],
-      },
-      workbox: {
-        navigateFallbackDenylist: [/^\/api/, /^\/media/],
-        runtimeCaching: [],
       },
     }),
   ],
