@@ -9,12 +9,22 @@ import { getRefreshToken, setRefreshToken } from '@/shared/lib/storage'
 
 export type SessionStatus = 'loading' | 'anonymous' | 'authenticated'
 
+export interface PushSubscriptionState {
+  endpoint: string
+  p256dhKey: string
+  authKey: string
+  userAgent: string | null
+}
+
 export interface SessionState {
   user: User | null
   status: SessionStatus
+  pushSubscription: PushSubscriptionState | null
   setSession: (pair: TokenPair) => void
   /** Replaces the profile after a successful `PATCH /users/me` (ruling P40). */
   setUser: (user: User) => void
+  /** Stores the Web Push subscription after a successful browser subscription. */
+  setPushSubscription: (sub: PushSubscriptionState | null) => void
   clear: () => void
 }
 
@@ -25,6 +35,7 @@ export interface SessionState {
 export const useSession = create<SessionState>((set) => ({
   user: null,
   status: 'loading',
+  pushSubscription: null,
 
   setSession: (pair) => {
     setAccessToken(pair.access_token)
@@ -36,13 +47,17 @@ export const useSession = create<SessionState>((set) => ({
     set({ user })
   },
 
+  setPushSubscription: (sub) => {
+    set({ pushSubscription: sub })
+  },
+
   clear: () => {
     setAccessToken(null)
     setRefreshToken(null)
     // Another account must never inherit this session's queued chat drafts.
     // `pending.ts` stays free of session imports, so there is no cycle.
     clearPendingMessages()
-    set({ user: null, status: 'anonymous' })
+    set({ user: null, status: 'anonymous', pushSubscription: null })
   },
 }))
 
