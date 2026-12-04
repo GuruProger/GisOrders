@@ -101,6 +101,8 @@ class RefreshToken(Base):
 class PushSubscription(Base):
 	"""Подписка браузера на Web Push уведомления (VAPID)."""
 
+	__tablename__ = "push_subscriptions"
+
 	id: Mapped[int] = mapped_column(primary_key=True)
 	user_id: Mapped[int] = mapped_column(
 		Integer,
