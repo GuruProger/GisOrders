@@ -91,18 +91,30 @@ class EventBus:
 	
 	async def publish(
 			self,
-			chat_id: int,
 			event: dict,
+			*,
+			chat_id: int | None = None,
+			user_id: int | None = None,
+			order_id: int | None = None,
 			exclude: WebSocket | None = None,
 	) -> None:
-		"""Публикует событие чата всем воркерам (или локально как fallback)."""
+		"""Публикует событие всем воркерам (или локально как fallback).
+
+		Индексы chat_id / user_id / order_id опциональны; в payload попадают
+		только не-None значения.
+		"""
 		payload = {
-			"chat_id": chat_id,
 			"event": event,
 			# Не отправляем событие обратно его автору в этом же процессе
 			"origin_process": PROCESS_TOKEN if exclude is not None else None,
 			"origin_connection": id(exclude) if exclude is not None else None,
 		}
+		if chat_id is not None:
+			payload["chat_id"] = chat_id
+		if user_id is not None:
+			payload["user_id"] = user_id
+		if order_id is not None:
+			payload["order_id"] = order_id
 		
 		if self._started and self._redis_available and self._redis is not None:
 			try:
@@ -145,22 +157,41 @@ class EventBus:
 			logger.exception("Redis WebSocket event listener stopped")
 	
 	async def _dispatch(self, payload: dict) -> None:
-		chat_id = payload.get("chat_id")
 		event = payload.get("event")
-		
-		if not isinstance(chat_id, int) or not isinstance(event, dict):
+		chat_id = payload.get("chat_id")
+		user_id = payload.get("user_id")
+		order_id = payload.get("order_id")
+
+		if not isinstance(event, dict):
 			logger.warning("Ignoring WebSocket event with invalid payload")
 			return
-		
+
+		if not any(x is not None for x in (chat_id, user_id, order_id)):
+			logger.warning("Ignoring WebSocket event without any target index")
+			return
+
 		exclude_origin = None
 		if payload.get("origin_process") == PROCESS_TOKEN:
 			exclude_origin = payload.get("origin_connection")
-		
-		await self._manager.broadcast(
-			chat_id,
-			event,
-			exclude_origin=exclude_origin,
-		)
+
+		if chat_id is not None:
+			await self._manager.broadcast(
+				chat_id,
+				event,
+				exclude_origin=exclude_origin,
+			)
+		if user_id is not None:
+			await self._manager.broadcast_by_user(
+				user_id,
+				event,
+				exclude_origin=exclude_origin,
+			)
+		if order_id is not None:
+			await self._manager.broadcast_by_order(
+				order_id,
+				event,
+				exclude_origin=exclude_origin,
+			)
 
 
 event_bus = EventBus(manager=manager, redis_url=settings.redis_url)

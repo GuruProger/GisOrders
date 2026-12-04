@@ -314,12 +314,13 @@ class OrderService:
 		try:
 			await session.flush()
 			await event_bus.publish(
-				str(order.id),
 				{
 					"type": "order.closed",
 					"order_id": order.id,
 					"customer_id": order.customer_id,
 				},
+			user_id=order.customer_id,
+			order_id=order.id,
 			)
 			await session.refresh(order)
 			await OrderService._attach_proposals_count(session, [order])
@@ -427,22 +428,24 @@ class OrderService:
 		proposal.status = ProposalStatus.ACCEPTED
 
 		await event_bus.publish(
-			str(order.id),
 			{
 				"type": "order.assigned",
 				"order_id": order.id,
 				"accepted_proposal_id": order.accepted_proposal_id,
 				"executor_id": proposal.executor_id,
 			},
+		user_id=proposal.executor_id,
+		order_id=order.id,
 		)
 		await event_bus.publish(
-			str(order.id),
 			{
 				"type": "proposal.accepted",
 				"proposal_id": proposal.id,
 				"order_id": order.id,
 				"executor_id": proposal.executor_id,
 			},
+		user_id=proposal.executor_id,
+		order_id=order.id,
 		)
 
 		await session.execute(
@@ -625,13 +628,14 @@ class OrderProposalService:
 		await session.flush()
 
 		await event_bus.publish(
-			str(order_id),
 			{
 				"type": "proposal.created",
 				"proposal_id": proposal.id,
 				"order_id": order_id,
 				"executor_id": executor_id,
 			},
+		user_id=executor_id,
+		order_id=order_id,
 		)
 
 		# Если есть сообщение в предложении, добавляем его как первое сообщение в чат
