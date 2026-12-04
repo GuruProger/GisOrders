@@ -243,9 +243,9 @@ async def test_closing_open_order_rejects_proposals_and_closes_chats(
 ):
 	"""Закрытие заказа без выбора исполнителя отклоняет отклики и закрывает чаты."""
 	second = await make_user(db, email="second@test.com", username="second")
-	first_p = await propose(client, order.id, executor)
+	await propose(client, order.id, executor)
 	current_user_override.switch_to(second)
-	second_p = await propose(client, order.id, second)
+	await propose(client, order.id, second)
 	
 	current_user_override.switch_to(customer)
 	resp = await client.post(

@@ -11,7 +11,6 @@ from ..users.models import User
 from .models import OrderStatus
 from .schemas import (
 	OrderCloseRequest,
-	OrderConfirmRequest,
 	OrderConfirmResponse,
 	OrderCreate,
 	OrderFilters,
