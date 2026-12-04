@@ -17,7 +17,7 @@ from core.errors import AuthenticationError, ConflictError, ForbiddenError, NotF
 from core.time import utcnow
 
 from .models import PushSubscription, RefreshToken, User
-from .schemas import PushSubscriptionCreate, UserCreate
+from .schemas import UserCreate
 
 logger = logging.getLogger(__name__)
 
