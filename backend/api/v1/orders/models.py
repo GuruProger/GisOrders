@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 class OrderStatus(str, Enum):
 	OPEN = "open"  # На заказ можно откликнуться
 	ASSIGNED = "assigned"  # Заказчик выбрал исполнителя
+	COMPLETED = "completed"  # Исполнитель подтвердил выполнение, ждёт закрытия заказчиком
 	CLOSED = "closed"  # Сделка окончена или отменена
 
 
@@ -49,6 +50,12 @@ class Order(Base):
 	)
 	deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # Срок выполнения
 	closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+	executor_confirmed_at: Mapped[Optional[datetime]] = mapped_column(
+		DateTime(timezone=True), nullable=True
+	)  # Время подтверждения исполнителем завершения работы
+	cancellation_reason: Mapped[Optional[str]] = mapped_column(
+		Text, nullable=True
+	)  # Причина отмены/закрытия заказа
 	
 	# Геоданные (PostGIS)
 	location = mapped_column(Geometry('POINT', srid=4326))  # Координаты дерева

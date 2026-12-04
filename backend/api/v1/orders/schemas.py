@@ -107,6 +107,8 @@ class OrderResponse(BaseModel):
 	status: OrderStatus
 	created_at: datetime
 	closed_at: Optional[datetime] = None
+	executor_confirmed_at: Optional[datetime] = None
+	cancellation_reason: Optional[str] = None
 	customer_id: int
 	accepted_proposal_id: Optional[int] = None
 	lat: float
@@ -171,3 +173,21 @@ class OrderFilters(BaseModel):
 			if v < values.data['min_price']:
 				raise ValueError('max_price должен быть больше или равен min_price')
 		return v
+
+
+# Схема для подтверждения завершения работы исполнителем
+class OrderConfirmRequest(BaseModel):
+	pass
+
+
+class OrderConfirmResponse(BaseModel):
+	id: int
+	status: OrderStatus
+	executor_confirmed_at: Optional[datetime] = None
+	
+	model_config = ConfigDict(from_attributes=True)
+
+
+# Схема для закрытия заказа с указанием причины
+class OrderCloseRequest(BaseModel):
+	cancellation_reason: Optional[str] = Field(None, max_length=1000)

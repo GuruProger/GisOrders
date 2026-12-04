@@ -16,7 +16,13 @@ from core.time import utcnow
 
 from .models import Order, OrderProposal, OrderStatus, ProposalStatus
 from .normalization import normalize_tree_type
-from .schemas import OrderCreate, OrderFilters, OrderProposalCreate
+from .schemas import (
+	OrderCloseRequest,
+	OrderConfirmRequest,
+	OrderCreate,
+	OrderFilters,
+	OrderProposalCreate,
+)
 
 from api.v1.users.services import PushSubscriptionService
 from api.v1.ws.event_bus import event_bus
@@ -276,7 +282,13 @@ class OrderService:
 			)
 	
 	@staticmethod
-	async def close_order(session: AsyncSession, order_id: int, customer_id: int, is_admin: bool = False) -> Order:
+	async def close_order(
+		session: AsyncSession,
+		order_id: int,
+		customer_id: int,
+		is_admin: bool = False,
+		cancellation_reason: Optional[str] = None,
+	) -> Order:
 		stmt = select(Order).where(Order.id == order_id).with_for_update()
 		result = await session.execute(stmt)
 		order = result.scalar_one_or_none()
@@ -305,8 +317,21 @@ class OrderService:
 				resource_id=order_id,
 			)
 		
+		# Если заказ в статусе ASSIGNED (есть выбранный исполнитель),
+		# закрытие требует предварительного подтверждения исполнителем
+		if order.status == OrderStatus.ASSIGNED:
+			if order.executor_confirmed_at is None:
+				raise ConflictError(
+					"Исполнитель ещё не подтвердил завершение работы. "
+					"Дождитесь подтверждения или отмените заказ без исполнителя.",
+					code="order_not_confirmed_by_executor",
+					resource="order",
+					resource_id=order_id,
+				)
+		
 		order.status = OrderStatus.CLOSED
 		order.closed_at = utcnow()
+		order.cancellation_reason = cancellation_reason
 		
 		# Закрываем все чаты заказа и отклоняем отклики, по которым не было решения
 		await OrderService._close_order_chats(session, order_id)
@@ -343,6 +368,116 @@ class OrderService:
 				code="order_close_failed",
 				resource="order",
 				resource_id=order_id,
+			)
+
+	@staticmethod
+	async def confirm_completion(
+		session: AsyncSession,
+		order_id: int,
+		executor_id: int,
+	) -> Order:
+		"""
+		Исполнитель подтверждает завершение работы по заказу.
+		
+		Заказ должен быть в статусе ASSIGNED, а пользователь — автором
+		принятого отклика (accepted_proposal). После подтверждения статус
+		меняется на COMPLETED, заказчик может закрыть заказ.
+		"""
+		stmt = select(Order).where(Order.id == order_id).with_for_update()
+		result = await session.execute(stmt)
+		order = result.scalar_one_or_none()
+		
+		if not order:
+			raise NotFoundError(
+				"Заказ не найден",
+				resource="order",
+				resource_id=order_id,
+			)
+		
+		if order.accepted_proposal_id is None:
+			raise ConflictError(
+				"К заказу не выбран исполнитель",
+				code="order_not_assigned",
+				resource="order",
+				resource_id=order_id,
+			)
+		
+		# Проверяем, что пользователь — исполнитель по принятому отклику
+		from .models import OrderProposal
+		proposal_stmt = select(OrderProposal).where(
+			and_(
+				OrderProposal.id == order.accepted_proposal_id,
+				OrderProposal.order_id == order_id,
+			)
+		)
+		proposal = (await session.execute(proposal_stmt)).scalar_one_or_none()
+		
+		if not proposal:
+			raise NotFoundError(
+				"Принятое предложение не найдено",
+				resource="proposal",
+				resource_id=order.accepted_proposal_id,
+			)
+		
+		if proposal.executor_id != executor_id:
+			raise ForbiddenError(
+				"Только исполнитель может подтвердить завершение работы",
+				code="order_confirm_forbidden",
+				resource="order",
+				resource_id=order_id,
+			)
+		
+		if order.status != OrderStatus.ASSIGNED:
+			raise ConflictError(
+				"Заказ не находится в статусе «Исполнитель выбран»",
+				code="order_not_assigned",
+				resource="order",
+				resource_id=order_id,
+			)
+		
+		if order.executor_confirmed_at is not None:
+			raise ConflictError(
+				"Завершение уже подтверждено исполнителем",
+				code="order_already_confirmed",
+				resource="order",
+				resource_id=order_id,
+			)
+		
+		order.status = OrderStatus.COMPLETED
+		order.executor_confirmed_at = utcnow()
+		
+		try:
+			await session.flush()
+			await session.refresh(order)
+			await OrderService._attach_proposals_count(session, [order])
+			
+			await event_bus.publish(
+				{
+					"type": "order.completed_by_executor",
+					"order_id": order.id,
+					"executor_id": executor_id,
+					"customer_id": order.customer_id,
+				},
+			user_id=order.customer_id,
+			order_id=order.id,
+			)
+			try:
+				await OrderService._push_to_user_subscriptions(
+					session, order.customer_id,
+					{"type": "order.completed_by_executor", "order_id": order.id},
+				)
+			except Exception:
+				logger.warning(
+					"Push уведомление order.completed_by_executor не доставлено",
+					exc_info=True,
+				)
+			return order
+		except IntegrityError as e:
+			logger.error("IntegrityError in confirm_completion", exc_info=e)
+			raise ConflictError(
+				"Не удалось подтвердить завершение работы",
+				code="order_confirm_failed",
+				resource="order",
 			)
 
 	@staticmethod
