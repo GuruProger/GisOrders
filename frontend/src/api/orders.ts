@@ -100,8 +100,20 @@ export async function updateOrder(
 }
 
 /** Closes an order; the owner (or an admin) only. */
-export async function closeOrder(id: number): Promise<void> {
-  await apiRequest<Order>(`/orders/${id}/close`, { method: 'POST' })
+export async function closeOrder(
+  id: number,
+  cancellationReason?: string,
+): Promise<void> {
+  await apiRequest<Order>(`/orders/${id}/close`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cancellation_reason: cancellationReason ?? null }),
+  })
+}
+
+/** Executor confirms completion of work on an assigned order. */
+export async function confirmOrder(id: number): Promise<void> {
+  await apiRequest(`/orders/${id}/confirm`, { method: 'POST' })
 }
 
 /** Deletes an order; the backend refuses while an executor is assigned. */

@@ -22,6 +22,8 @@ const order: Order = {
   status: 'open',
   created_at: '2026-10-01T10:00:00Z',
   closed_at: null,
+  executor_confirmed_at: null,
+  cancellation_reason: null,
   customer_id: 3,
   accepted_proposal_id: null,
   lat: 55.751,
