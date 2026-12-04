@@ -73,7 +73,9 @@ test('customer accepts a proposal and both sides chat', async ({
     await expect(executorPage.getByText(proposalMessage, { exact: true })).toBeVisible()
     // Wait until the executor's WebSocket is confirmed connected before the
     // customer sends a message, otherwise the realtime delivery can be missed.
-    await expect(executorPage.getByTestId('ws-connected')).toBeVisible()
+    // The marker is rendered only after `auth.ok` and is `hidden`, so it is
+    // attached to the DOM but never visible.
+    await expect(executorPage.getByTestId('ws-connected')).toBeAttached()
 
     const message = `E2E сообщение ${Date.now()}`
     await customerPage.getByLabel('Сообщение').fill(message)
@@ -86,6 +88,10 @@ test('customer accepts a proposal and both sides chat', async ({
     await expect(executorPage.getByText(message, { exact: true })).toHaveCount(1)
   } finally {
     if (executorContext) await executorContext.close()
-    await cleanupOrder(request, customer.access_token, order.id)
+    // The accepted order is ASSIGNED: the executor must confirm completion
+    // before the customer can close it and the cascade delete frees the quota.
+    await cleanupOrder(request, customer.access_token, order.id, {
+      executorToken: executor.access_token,
+    })
   }
 })

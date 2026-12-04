@@ -150,6 +150,12 @@ jobs:
       E2E_API_URL: http://127.0.0.1:8000
       E2E_BASE_URL: http://127.0.0.1:5173
       CI: true
+      # The suite signs in more than the default 10 times per minute and calls
+      # forgot-password twice (5 tests × 2 projects). Rate limiting is covered
+      # by backend unit tests, so the e2e backend runs with high limits instead
+      # of making repeated suite runs flaky.
+      LOGIN_RATE_LIMIT: "1000"
+      FORGOT_PASSWORD_RATE_LIMIT: "1000"
 
     steps:
       - uses: actions/checkout@v4
