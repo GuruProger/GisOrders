@@ -18,6 +18,7 @@ from .models import Order, OrderProposal, OrderStatus, ProposalStatus
 from .normalization import normalize_tree_type
 from .schemas import OrderCreate, OrderFilters, OrderProposalCreate
 
+from api.v1.users.services import PushSubscriptionService
 from api.v1.ws.event_bus import event_bus
 
 logger = logging.getLogger(__name__)
@@ -322,6 +323,16 @@ class OrderService:
 			user_id=order.customer_id,
 			order_id=order.id,
 			)
+			try:
+				await OrderService._push_to_user_subscriptions(
+					session, order.customer_id,
+					{"type": "order.closed", "order_id": order.id},
+				)
+			except Exception:
+				logger.warning(
+					"Push уведомление order.closed не доставлено",
+					exc_info=True,
+				)
 			await session.refresh(order)
 			await OrderService._attach_proposals_count(session, [order])
 			return order
@@ -356,7 +367,22 @@ class OrderService:
 			)
 			.values(status=ProposalStatus.REJECTED)
 		)
-	
+
+	@staticmethod
+	async def _push_to_user_subscriptions(
+		session: AsyncSession,
+		user_id: int,
+		payload: dict,
+	) -> None:
+		"""Отправляет push-уведомление всем подпискам пользователя.
+
+		Ошибки доставки не пробрасываются — send_push_notification уже
+		ловит исключения и возвращает bool.
+		"""
+		subscriptions = await PushSubscriptionService.get_by_user(session, user_id)
+		for subscription in subscriptions:
+			await PushSubscriptionService.send_push_notification(subscription, payload)
+
 	@staticmethod
 	async def accept_proposal(
 			session: AsyncSession,
@@ -437,6 +463,17 @@ class OrderService:
 		user_id=proposal.executor_id,
 		order_id=order.id,
 		)
+		try:
+			await OrderService._push_to_user_subscriptions(
+				session,
+				proposal.executor_id,
+				{"type": "order.assigned", "order_id": order.id},
+			)
+		except Exception:
+			logger.warning(
+				"Push уведомление order.assigned не доставлено",
+				exc_info=True,
+			)
 		await event_bus.publish(
 			{
 				"type": "proposal.accepted",
@@ -447,6 +484,17 @@ class OrderService:
 		user_id=proposal.executor_id,
 		order_id=order.id,
 		)
+		try:
+			await OrderService._push_to_user_subscriptions(
+				session,
+				proposal.executor_id,
+				{"type": "proposal.accepted", "proposal_id": proposal.id, "order_id": order.id},
+			)
+		except Exception:
+			logger.warning(
+				"Push уведомление proposal.accepted не доставлено",
+				exc_info=True,
+			)
 
 		await session.execute(
 			update(OrderProposal)
@@ -637,6 +685,17 @@ class OrderProposalService:
 		user_id=executor_id,
 		order_id=order_id,
 		)
+		try:
+			await OrderService._push_to_user_subscriptions(
+				session,
+				order.customer_id,
+				{"type": "proposal.created", "proposal_id": proposal.id, "order_id": order_id},
+			)
+		except Exception:
+			logger.warning(
+				"Push уведомление proposal.created не доставлено",
+				exc_info=True,
+			)
 
 		# Если есть сообщение в предложении, добавляем его как первое сообщение в чат
 		if proposal_data.message:

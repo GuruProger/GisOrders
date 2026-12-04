@@ -1,8 +1,12 @@
 import hashlib
+import json
 import logging
 import secrets
 from datetime import timedelta
+from typing import Optional
 
+import pywebpush
+from pywebpush import WebPushException
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,8 +16,8 @@ from core.config import settings
 from core.errors import AuthenticationError, ConflictError, ForbiddenError, NotFoundError
 from core.time import utcnow
 
-from .models import RefreshToken, User
-from .schemas import UserCreate
+from .models import PushSubscription, RefreshToken, User
+from .schemas import PushSubscriptionCreate, UserCreate
 
 logger = logging.getLogger(__name__)
 
@@ -464,3 +468,101 @@ class RefreshTokenService:
 	def send_email_verification(email: str, token: str) -> None:
 		"""Заглушка вместо SMTP: пишет токен подтверждения email в лог (dev режим)."""
 		logger.info("Email verification token for %s: %s", email, token)
+
+
+class PushSubscriptionService:
+	"""Web Push (VAPID) подписки и отправка push-уведомлений."""
+
+	@staticmethod
+	async def create_or_update(
+		session: AsyncSession,
+		user_id: int,
+		endpoint: str,
+		p256dh_key: str,
+		auth_key: str,
+		user_agent: Optional[str] = None,
+	) -> PushSubscription:
+		"""Создаёт подписку или обновляет ключи существующей по endpoint."""
+		stmt = select(PushSubscription).where(
+			PushSubscription.user_id == user_id,
+			PushSubscription.endpoint == endpoint,
+		)
+		result = await session.execute(stmt)
+		subscription = result.scalar_one_or_none()
+		if subscription:
+			subscription.p256dh_key = p256dh_key
+			subscription.auth_key = auth_key
+			subscription.user_agent = user_agent
+		else:
+			subscription = PushSubscription(
+				user_id=user_id,
+				endpoint=endpoint,
+				p256dh_key=p256dh_key,
+				auth_key=auth_key,
+				user_agent=user_agent,
+			)
+			session.add(subscription)
+		await session.flush()
+		await session.refresh(subscription)
+		return subscription
+
+	@staticmethod
+	async def get_by_user(session: AsyncSession, user_id: int) -> list[PushSubscription]:
+		stmt = select(PushSubscription).where(PushSubscription.user_id == user_id)
+		result = await session.execute(stmt)
+		return list(result.scalars().all())
+
+	@staticmethod
+	async def delete_by_endpoint(session: AsyncSession, user_id: int, endpoint: str) -> bool:
+		result = await session.execute(
+			delete(PushSubscription).where(
+				PushSubscription.user_id == user_id,
+				PushSubscription.endpoint == endpoint,
+			)
+		)
+		await session.flush()
+		return bool(result.rowcount)
+
+	@staticmethod
+	async def delete_all_for_user(session: AsyncSession, user_id: int) -> int:
+		result = await session.execute(
+			delete(PushSubscription).where(PushSubscription.user_id == user_id)
+		)
+		await session.flush()
+		return int(result.rowcount or 0)
+
+	@staticmethod
+	def send_push_notification(subscription: PushSubscription, payload: dict) -> bool:
+		"""Отправляет Web Push уведомление.
+
+		Не падает, если VAPID ключи не настроены, и не пробрасывает
+		исключения pywebpush — возвращает False в этих случаях.
+		"""
+		if not settings.vapid_private_key or not settings.vapid_public_key:
+			logger.warning(
+				"VAPID ключи не настроены, push-уведомление не отправлено: %s",
+				payload.get("type"),
+			)
+			return False
+		try:
+			pywebpush(
+				subscription_info={
+					"endpoint": subscription.endpoint,
+					"keys": {
+						"p256dh": subscription.p256dh_key,
+						"auth": subscription.auth_key,
+					},
+				},
+				data=json.dumps(payload, ensure_ascii=False),
+				vapid_private_key=settings.vapid_private_key,
+				vapid_public_key=settings.vapid_public_key,
+				vapid_claims={"sub": settings.vapid_subject},
+			)
+			return True
+		except WebPushException as e:
+			logger.warning(
+				"Ошибка отправки push-уведомления на %s: %s",
+				subscription.endpoint,
+				e,
+			)
+			return False

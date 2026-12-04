@@ -24,6 +24,8 @@ from .schemas import (
 	ForgotPasswordResponse,
 	LoginRequest,
 	PasswordChangeRequest,
+	PushSubscriptionCreate,
+	PushSubscriptionResponse,
 	RefreshRequest,
 	ResetPasswordRequest,
 	Token,
@@ -33,7 +35,7 @@ from .schemas import (
 	UserUpdate,
 	VerifyEmailRequest,
 )
-from .services import RefreshTokenService, UserService
+from .services import PushSubscriptionService, RefreshTokenService, UserService
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -47,6 +49,11 @@ register_limiter = build_rate_limiter(
 )
 forgot_password_limiter = build_rate_limiter(
 	limit=5,
+	window_seconds=3600,
+)
+
+push_subscribe_limiter = build_rate_limiter(
+	limit=10,
 	window_seconds=3600,
 )
 
@@ -438,3 +445,64 @@ async def get_user_by_id(
 	
 	# Посторонние получают ограниченную информацию о пользователе
 	return UserPublicResponse.model_validate(user)
+
+
+@router.post(
+	"/push/subscribe",
+	response_model=PushSubscriptionResponse,
+	summary="Подписка на Web Push уведомления",
+	description="Создаёт или обновляет подписку текущего пользователя на Web Push уведомления (VAPID)"
+)
+async def push_subscribe(
+	data: PushSubscriptionCreate,
+	request: Request,
+	session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+	current_user: Annotated[User, Depends(get_current_active_user)],
+):
+	await _enforce_rate_limit(
+		push_subscribe_limiter,
+		_rate_limit_key(request, "push_subscribe", str(current_user.id)),
+	)
+	subscription = await PushSubscriptionService.create_or_update(
+		session,
+		current_user.id,
+		data.endpoint,
+		data.p256dh_key,
+		data.auth_key,
+		data.user_agent,
+	)
+	return subscription
+
+
+@router.delete(
+	"/push/subscribe",
+	status_code=status.HTTP_204_NO_CONTENT,
+	summary="Отписка от Web Push уведомлений",
+	description="Удаляет подписку текущего пользователя по endpoint"
+)
+async def push_unsubscribe(
+	endpoint: str,
+	session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+	current_user: Annotated[User, Depends(get_current_active_user)],
+):
+	deleted = await PushSubscriptionService.delete_by_endpoint(
+		session, current_user.id, endpoint
+	)
+	if not deleted:
+		raise NotFoundError(
+			"Подписка не найдена",
+			resource="push_subscription",
+		)
+
+
+@router.get(
+	"/push/subscriptions",
+	response_model=list[PushSubscriptionResponse],
+	summary="Список подписок на Web Push уведомления",
+	description="Возвращает подписки текущего пользователя"
+)
+async def push_subscriptions(
+	session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+	current_user: Annotated[User, Depends(get_current_active_user)],
+):
+	return await PushSubscriptionService.get_by_user(session, current_user.id)
