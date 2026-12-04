@@ -10,6 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from api.v1.users.services import PushSubscriptionService
+from api.v1.ws.event_bus import event_bus
 from core.config import settings
 from core.errors import BusinessRuleError, ConflictError, ForbiddenError, NotFoundError, ProposalLimitError
 from core.time import utcnow
@@ -17,15 +19,10 @@ from core.time import utcnow
 from .models import Order, OrderProposal, OrderStatus, ProposalStatus
 from .normalization import normalize_tree_type
 from .schemas import (
-	OrderCloseRequest,
-	OrderConfirmRequest,
 	OrderCreate,
 	OrderFilters,
 	OrderProposalCreate,
 )
-
-from api.v1.users.services import PushSubscriptionService
-from api.v1.ws.event_bus import event_bus
 
 logger = logging.getLogger(__name__)
 
