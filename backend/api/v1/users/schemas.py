@@ -114,6 +114,35 @@ class PasswordChangeRequest(BaseModel):
 		return validate_password_strength(v)
 
 
+class UserAdminUpdate(BaseModel):
+	"""Админ может обновлять любые поля пользователя, включая флаги прав."""
+	email: Optional[EmailStr] = None
+	username: Optional[str] = None
+	phone_number: Optional[str] = Field(None, pattern=r'^\+7\d{10}$')
+	is_admin: Optional[bool] = None
+	is_active: Optional[bool] = None
+
+	@field_validator('phone_number')
+	def validate_phone_format(cls, v: Optional[str]) -> Optional[str]:
+		if not v:
+			return None
+		cleaned = re.sub(r'[^\d+]', '', v)
+		if cleaned.startswith('8') and len(cleaned) == 11:
+			cleaned = '+7' + cleaned[1:]
+		elif cleaned.startswith('7') and len(cleaned) == 11:
+			cleaned = '+' + cleaned
+		elif cleaned.startswith('+7') and len(cleaned) == 12:
+			pass
+		else:
+			raise ValueError('Номер телефона должен быть в российском формате: +7XXXXXXXXXX или 8XXXXXXXXXX')
+		return cleaned
+
+
+class UserListResponse(BaseModel):
+	users: list[UserResponse]
+	total: int
+
+
 class ForgotPasswordRequest(BaseModel):
 	email: EmailStr
 
