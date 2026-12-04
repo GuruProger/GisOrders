@@ -68,7 +68,12 @@ export async function seedStorage(
     ({ mode, refreshToken, point }) => {
       window.localStorage.setItem('gisorders.mode', mode)
       window.localStorage.setItem('gisorders.point', JSON.stringify(point))
-      if (refreshToken) window.localStorage.setItem('gisorders.refresh', refreshToken)
+      // Init scripts run on every navigation. Only seed the token on the first
+      // load, otherwise a rotated refresh token would be replaced by the
+      // already-consumed one and the next refresh would answer 401.
+      if (refreshToken && !window.localStorage.getItem('gisorders.refresh')) {
+        window.localStorage.setItem('gisorders.refresh', refreshToken)
+      }
     },
     { mode: seed.mode, refreshToken: seed.refreshToken ?? null, point: MOSCOW_CENTER },
   )
@@ -150,15 +155,24 @@ export async function findChatId(
 /**
  * Best-effort cleanup: deleting an order removes its proposals, chats and
  * messages, which keeps the executor's daily proposal quota free for the next
- * test. An assigned order has to be closed first.
+ * test. An assigned order first needs the executor's completion confirmation
+ * and then the customer's close; pass `executorToken` for such orders.
  */
 export async function cleanupOrder(
   request: APIRequestContext,
   token: string,
   orderId: number,
+  options: { executorToken?: string } = {},
 ): Promise<void> {
+  if (options.executorToken) {
+    // Open orders reject this with 409; cleanup stays best-effort.
+    await request.post(`/api/v1/orders/${orderId}/confirm`, {
+      headers: authHeader(options.executorToken),
+    })
+  }
   await request.post(`/api/v1/orders/${orderId}/close`, {
     headers: authHeader(token),
+    data: { cancellation_reason: 'E2E cleanup' },
   })
   await request.delete(`/api/v1/orders/${orderId}`, {
     headers: authHeader(token),
