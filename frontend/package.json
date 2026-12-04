@@ -42,7 +42,11 @@
     "tailwindcss": "^4",
     "typescript": "^5",
     "vite": "^7",
-    "vite-plugin-pwa": "^1",
-    "vitest": "^3"
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^4"
+  },
+  "overrides": {
+    "glob": "^13.0.7",
+    "minimatch": "^11.0.8"
   }
 }
