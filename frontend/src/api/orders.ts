@@ -69,6 +69,12 @@ export async function fetchMyOrders(status?: OrderStatus): Promise<Order[]> {
   return data
 }
 
+/** All orders for the admin panel (administrators only). */
+export async function fetchAdminOrders(): Promise<Order[]> {
+  const { data } = await apiRequest<Order[]>('/orders/admin')
+  return data
+}
+
 export async function fetchOrder(id: number): Promise<Order> {
   const { data } = await apiRequest<Order>(`/orders/${id}`)
   return data
