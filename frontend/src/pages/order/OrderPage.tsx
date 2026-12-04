@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '@/api/errors'
-import { closeOrder, deleteOrder, fetchOrder } from '@/api/orders'
+import { closeOrder, confirmOrder, deleteOrder, fetchOrder } from '@/api/orders'
 import { fetchMyProposals, fetchOrderProposals, withdrawProposal } from '@/api/proposals'
 import { qk } from '@/api/queryKeys'
 import type { Order } from '@/api/types'
@@ -89,6 +89,15 @@ export function OrderPage() {
       setDialog(null)
       void queryClient.invalidateQueries({ queryKey: qk.orders.all })
       toast.show('Заказ закрыт')
+    },
+  })
+
+  const confirm = useMutation({
+    mutationFn: () => confirmOrder(id),
+    onSuccess: () => {
+      setDialog(null)
+      void queryClient.invalidateQueries({ queryKey: qk.orders.all })
+      toast.show('Завершение работы подтверждено')
     },
   })
 
@@ -219,6 +228,14 @@ export function OrderPage() {
           <p className="text-sm text-muted-strong">
             Заказ передан исполнителю, обсуждение продолжается в чате.
           </p>
+          {order.executor_confirmed_at && (
+            <p className="text-sm text-muted-strong">
+              Исполнитель подтвердил завершение работы
+              {order.executor_confirmed_at && (
+                <span> · {formatShortDate(order.executor_confirmed_at)}</span>
+              )}
+            </p>
+          )}
           {(isOwner || myProposal?.status === 'accepted') && (
             <Link
               to="/chats"
@@ -249,6 +266,16 @@ export function OrderPage() {
               <p className="text-sm text-muted-strong">
                 Заказчик выбрал другого исполнителя. Найдите новый заказ в ленте.
               </p>
+            )}
+            {!order.executor_confirmed_at && (
+              <Button
+                onClick={() => confirm.mutate()}
+                disabled={confirm.isPending}
+                variant="secondary"
+                className="self-start"
+              >
+                Завершить работу
+              </Button>
             )}
           </Card>
         )}

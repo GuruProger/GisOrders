@@ -1,4 +1,4 @@
-export type OrderStatus = 'open' | 'assigned' | 'closed'
+export type OrderStatus = 'open' | 'assigned' | 'completed' | 'closed'
 
 export type ProposalStatus = 'pending' | 'accepted' | 'rejected'
 
@@ -21,6 +21,8 @@ export interface Order {
   status: OrderStatus
   created_at: string
   closed_at: string | null
+  executor_confirmed_at: string | null
+  cancellation_reason: string | null
   customer_id: number
   accepted_proposal_id: number | null
   lat: number
