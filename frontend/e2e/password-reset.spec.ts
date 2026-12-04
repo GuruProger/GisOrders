@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { CUSTOMER_EMAIL, loginViaUi } from './helpers'
+import { CUSTOMER_EMAIL, apiLogin, seedStorage } from './helpers'
 
 /**
  * Scenario 5: the customer requests a password reset through the UI.
@@ -9,8 +9,15 @@ import { CUSTOMER_EMAIL, loginViaUi } from './helpers'
  * the reset token to the log instead of sending email, so the UI-level
  * assertion is that the instruction screen is shown.
  */
-test('customer requests password reset through the UI', async ({ page }) => {
-  await loginViaUi(page, CUSTOMER_EMAIL, 'customer')
+test('customer requests password reset through the UI', async ({
+  page,
+  request,
+}) => {
+  const customer = await apiLogin(request, CUSTOMER_EMAIL)
+
+  await seedStorage(page, { mode: 'customer', refreshToken: customer.refresh_token })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Заказы рядом' })).toBeVisible()
 
   await page.goto('/forgot-password')
   await expect(page.getByRole('heading', { name: 'Восстановление пароля' })).toBeVisible()

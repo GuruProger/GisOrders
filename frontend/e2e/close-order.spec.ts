@@ -4,7 +4,7 @@ import {
   apiLogin,
   cleanupOrder,
   createOrderViaApi,
-  loginViaUi,
+  seedStorage,
   uniqueTitle,
 } from './helpers'
 
@@ -24,7 +24,12 @@ test('customer closes their own order through the UI', async ({
   const order = await createOrderViaApi(request, customer.access_token, title)
 
   try {
-    await loginViaUi(page, CUSTOMER_EMAIL, 'customer')
+    await seedStorage(page, {
+      mode: 'customer',
+      refreshToken: customer.refresh_token,
+    })
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Заказы рядом' })).toBeVisible()
 
     await page.goto(`/orders/${order.id}`)
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()

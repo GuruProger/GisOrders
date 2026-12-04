@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { CUSTOMER_EMAIL, localDeadline, loginViaUi, uniqueTitle } from './helpers'
+import {
+  CUSTOMER_EMAIL,
+  apiLogin,
+  localDeadline,
+  seedStorage,
+  uniqueTitle,
+} from './helpers'
 
 /**
  * Scenario 2: a customer publishes an order through the creation form.
@@ -8,10 +14,16 @@ import { CUSTOMER_EMAIL, localDeadline, loginViaUi, uniqueTitle } from './helper
  * point a customer uses. The order is deleted at the end so repeated runs do
  * not grow the feed.
  */
-test('customer creates an order through the form', async ({ page }, testInfo) => {
+test('customer creates an order through the form', async ({
+  page,
+  request,
+}, testInfo) => {
   const title = uniqueTitle('заказ', testInfo)
+  const customer = await apiLogin(request, CUSTOMER_EMAIL)
 
-  await loginViaUi(page, CUSTOMER_EMAIL, 'customer')
+  await seedStorage(page, { mode: 'customer', refreshToken: customer.refresh_token })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Заказы рядом' })).toBeVisible()
   await page.getByRole('link', { name: 'Создать заказ' }).click()
   await expect(page).toHaveURL(/\/orders\/new$/)
 

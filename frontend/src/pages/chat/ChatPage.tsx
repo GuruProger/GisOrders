@@ -594,6 +594,11 @@ export function ChatPage() {
         </p>
       ) : null}
 
+      {/* Hidden marker so e2e tests can assert the WebSocket is connected. */}
+      {connected && (
+        <span data-testid="ws-connected" hidden>{'online'}</span>
+      )}
+
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={listRef}
