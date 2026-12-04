@@ -58,6 +58,25 @@ async def get_my_orders(
 
 
 @router.get(
+	"/admin",
+	response_model=list[OrderResponse],
+	summary="Все заказы (админ)",
+	description="Получение списка всех заказов. Доступно только администраторам."
+)
+async def get_all_orders(
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		current_user: Annotated[User, Depends(get_current_active_user)],
+):
+	if not current_user.is_admin:
+		raise ForbiddenError(
+			"Недостаточно прав для просмотра всех заказов",
+			code="order_admin_access_denied",
+			resource="order",
+		)
+	return await OrderService.get_all_orders(session)
+
+
+@router.get(
 	"/available",
 	response_model=list[OrderResponse],
 	summary="Доступные заказы",

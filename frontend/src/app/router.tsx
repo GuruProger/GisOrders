@@ -9,6 +9,7 @@ import { MapPage } from '@/pages/map/MapPage'
 import { ForgotPasswordPage } from '@/pages/forgot-password/ForgotPasswordPage'
 import { ResetPasswordPage } from '@/pages/reset-password/ResetPasswordPage'
 import { VerifyEmailPage } from '@/pages/verify-email/VerifyEmailPage'
+import { AdminOrdersPage } from '@/pages/admin/AdminOrdersPage'
 import { MyOrdersPage } from '@/pages/my-orders/MyOrdersPage'
 import { MyProposalsPage } from '@/pages/my-proposals/MyProposalsPage'
 import { NotFoundPage } from '@/pages/not-found/NotFoundPage'
@@ -38,6 +39,7 @@ export const router = createBrowserRouter(
           <Route path="/chats" element={<ChatsPage />} />
           <Route path="/chats/:id" element={<ChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/admin/orders" element={<AdminOrdersPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>

@@ -84,6 +84,17 @@ class OrderService:
 		orders = list(result.scalars().all())
 		await OrderService._attach_proposals_count(session, orders)
 		return orders
+
+	@staticmethod
+	async def get_all_orders(
+			session: AsyncSession,
+	) -> list[Order]:
+		"""Возвращает все заказы без фильтра по пользователю (для админа)."""
+		stmt = select(Order).order_by(Order.created_at.desc())
+		result = await session.execute(stmt)
+		orders = list(result.scalars().all())
+		await OrderService._attach_proposals_count(session, orders)
+		return orders
 	
 	@staticmethod
 	def _available_conditions(executor_id: int, filters: OrderFilters) -> list:
