@@ -1,5 +1,4 @@
 import pytest
-from conftest import auth_headers
 
 SUBSCRIBE_API = "/api/v1/users/push/subscribe"
 SUBSCRIPTIONS_API = "/api/v1/users/push/subscriptions"
