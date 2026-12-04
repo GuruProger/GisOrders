@@ -90,13 +90,13 @@ async def _handle_event(
 	
 	if event_type == "typing":
 		await event_bus.publish(
-			chat.id,
 			{
 				"type": "typing",
 				"chat_id": chat.id,
 				"user_id": user.id,
 				"is_typing": bool(event.get("is_typing", True)),
 			},
+			chat_id=chat.id,
 			exclude=websocket,
 		)
 		return
@@ -105,13 +105,13 @@ async def _handle_event(
 		count = await MessageService.mark_messages_as_read(session, chat.id, user.id)
 		await session.commit()
 		await event_bus.publish(
-			chat.id,
 			{
 				"type": "message.read",
 				"chat_id": chat.id,
 				"user_id": user.id,
 				"count": count,
 			},
+			chat_id=chat.id,
 			exclude=websocket,
 		)
 		return

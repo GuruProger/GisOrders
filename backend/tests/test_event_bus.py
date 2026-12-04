@@ -44,7 +44,7 @@ async def test_event_bus_without_redis_publishes_locally():
 	await manager.connect(chat_id=1, websocket=second)
 
 	try:
-		await bus.publish(1, {"type": "typing"})
+		await bus.publish({"type": "typing"}, chat_id=1)
 
 		assert first.events == [{"type": "typing"}]
 		assert second.events == [{"type": "typing"}]
@@ -64,7 +64,7 @@ async def test_event_bus_can_exclude_the_sender_without_redis():
 	await manager.connect(chat_id=1, websocket=other)
 
 	try:
-		await bus.publish(1, {"type": "typing"}, exclude=sender)
+		await bus.publish({"type": "typing"}, chat_id=1, exclude=sender)
 
 		assert sender.events == []
 		assert other.events == [{"type": "typing"}]
@@ -103,7 +103,7 @@ async def test_event_bus_fans_out_between_workers_through_redis():
 	await asyncio.sleep(0.05)
 
 	try:
-		await first_bus.publish(7, {"type": "message.created", "id": 42})
+		await first_bus.publish({"type": "message.created", "id": 42}, chat_id=7)
 
 		await wait_for_events(first_socket)
 		await wait_for_events(second_socket)
@@ -127,7 +127,7 @@ async def test_event_bus_falls_back_to_local_delivery_when_redis_fails():
 	await manager.connect(chat_id=3, websocket=socket)
 
 	try:
-		await bus.publish(3, {"type": "pong"})
+		await bus.publish({"type": "pong"}, chat_id=3)
 
 		assert socket.events == [{"type": "pong"}]
 	finally:
