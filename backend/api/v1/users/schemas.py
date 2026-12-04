@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -128,3 +129,19 @@ class VerifyEmailRequest(BaseModel):
 
 class ForgotPasswordResponse(BaseModel):
 	detail: str
+
+
+class PushSubscriptionCreate(BaseModel):
+	endpoint: str
+	p256dh_key: str
+	auth_key: str
+	user_agent: Optional[str] = None
+
+
+class PushSubscriptionResponse(BaseModel):
+	id: int
+	endpoint: str
+	user_agent: Optional[str] = None
+	created_at: datetime
+
+	model_config = ConfigDict(from_attributes=True)

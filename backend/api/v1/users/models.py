@@ -62,6 +62,13 @@ class User(Base):
 		cascade="all, delete-orphan"
 	)
 
+	# Связи с Web Push подписками
+	push_subscriptions: Mapped[List["PushSubscription"]] = relationship(
+		"PushSubscription",
+		back_populates="user",
+		cascade="all, delete-orphan",
+	)
+
 
 class RefreshToken(Base):
 	"""Opaque refresh-токен; в базе хранится только его SHA-256."""
@@ -89,3 +96,27 @@ class RefreshToken(Base):
 		ForeignKey("refresh_token.id", ondelete="SET NULL"),
 		nullable=True,
 	)
+
+
+class PushSubscription(Base):
+	"""Подписка браузера на Web Push уведомления (VAPID)."""
+
+	id: Mapped[int] = mapped_column(primary_key=True)
+	user_id: Mapped[int] = mapped_column(
+		Integer,
+		ForeignKey("user.id", ondelete="CASCADE"),
+		index=True,
+		nullable=False,
+	)
+	endpoint: Mapped[str] = mapped_column(String, nullable=False)
+	p256dh_key: Mapped[str] = mapped_column(String, nullable=False)
+	auth_key: Mapped[str] = mapped_column(String, nullable=False)
+	user_agent: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+	created_at: Mapped[datetime] = mapped_column(
+		DateTime(timezone=True), default=utcnow, nullable=False
+	)
+	updated_at: Mapped[datetime] = mapped_column(
+		DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+	)
+
+	user: Mapped["User"] = relationship("User", back_populates="push_subscriptions")

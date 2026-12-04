@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, PostgresDsn, field_validator
+from pydantic import Field, PostgresDsn, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -79,6 +79,19 @@ class Settings(BaseSettings):
 	login_rate_window_seconds: int = 60
 	register_rate_limit: int = 5
 	register_rate_window_seconds: int = 3600
+	
+	# VAPID для Web Push уведомлений
+	vapid_public_key: str | None = Field(default=None, alias="VAPID_PUBLIC_KEY")
+	vapid_private_key: str | None = Field(default=None, alias="VAPID_PRIVATE_KEY")
+	vapid_subject: str = Field(default="mailto:admin@gisorders.local", alias="VAPID_SUBJECT")
+	
+	@model_validator(mode="after")
+	def validate_vapid_keys(self) -> "Settings":
+		if (self.vapid_public_key is None) != (self.vapid_private_key is None):
+			raise ValueError(
+				"VAPID_PUBLIC_KEY и VAPID_PRIVATE_KEY должны быть заданы вместе"
+			)
+		return self
 	
 	# WebSocket: сколько ждать кадр авторизации после подключения
 	ws_auth_timeout_seconds: float = 10.0
