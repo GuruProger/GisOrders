@@ -151,6 +151,7 @@ uv run python scripts/create_admin.py --email admin@example.com
 | `REDIS_URL` | Redis для общих лимитов и WebSocket pub/sub | не задан (in-memory) |
 | `LOGIN_RATE_LIMIT` / `LOGIN_RATE_WINDOW_SECONDS` | попытки входа на IP+email | `10` / `60` |
 | `REGISTER_RATE_LIMIT` / `REGISTER_RATE_WINDOW_SECONDS` | регистрации на IP | `5` / `3600` |
+| `FORGOT_PASSWORD_RATE_LIMIT` / `FORGOT_PASSWORD_RATE_WINDOW_SECONDS` | запросы сброса пароля на IP+email | `5` / `3600` |
 | `LOG_LEVEL` | минимальный уровень логов | `INFO` |
 | `LOG_JSON` | писать логи одной JSON-строкой | `false` |
 | `WS_AUTH_TIMEOUT_SECONDS` | ожидание кадра авторизации WebSocket | `10` |
