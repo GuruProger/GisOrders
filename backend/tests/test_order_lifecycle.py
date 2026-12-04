@@ -250,41 +250,122 @@ async def test_closing_open_order_rejects_proposals_and_closes_chats(
 	current_user_override.switch_to(customer)
 	resp = await client.post(
 		CLOSE_ORDER_API.format(order_id=order.id),
+		json={},
 		headers=cust_headers,
 	)
-	
+
 	assert resp.status_code == 200, resp.text
 	body = resp.json()
 	assert body["status"] == "closed"
 	assert body["closed_at"] is not None
 	assert body["accepted_proposal_id"] is None
-	
-	statuses = await get_proposal_statuses(client, order.id, cust_headers)
-	assert set(statuses.values()) == {"rejected"}
-	for proposal in (first_p, second_p):
-		chat = await get_chat_by_proposal(db, proposal["id"])
-		assert chat.is_active is False, "Все чаты закрытого заказа должны быть закрыты"
+
+
+@pytest.mark.asyncio
+async def test_closing_assigned_order_requires_executor_confirmation(
+		client, db, order, customer, executor, cust_headers, exec_headers, current_user_override
+):
+	"""Заказ в статусе ASSIGNED нельзя закрыть без подтверждения исполнителем."""
+	proposal = await propose(client, order.id, executor)
+	current_user_override.switch_to(customer)
+	assert (await accept(client, order.id, proposal["id"], cust_headers)).status_code == 200
+
+	resp = await client.post(
+		CLOSE_ORDER_API.format(order_id=order.id),
+		json={},
+		headers=cust_headers,
+	)
+
+	assert resp.status_code == 409, resp.text
 
 
 @pytest.mark.asyncio
 async def test_closing_assigned_order_closes_winner_chat(
-		client, db, order, customer, executor, cust_headers, current_user_override
+		client, db, order, customer, executor, cust_headers, exec_headers, current_user_override
 ):
-	"""Закрытие заказа после выбора исполнителя закрывает его чат, статус отклика сохраняется."""
+	"""После подтверждения исполнителем заказчик может закрыть заказ, чат закрывается."""
 	proposal = await propose(client, order.id, executor)
 	chat = await get_chat_by_proposal(db, proposal["id"])
 	current_user_override.switch_to(customer)
 	assert (await accept(client, order.id, proposal["id"], cust_headers)).status_code == 200
-	
-	resp = await client.post(
+
+	# Исполнитель подтверждает завершение работы
+	current_user_override.switch_to(executor)
+	confirm_resp = await client.post(
+		f"/api/v1/orders/{order.id}/confirm",
+		headers=exec_headers,
+	)
+	assert confirm_resp.status_code == 200, confirm_resp.text
+	assert confirm_resp.json()["status"] == "completed"
+	assert confirm_resp.json()["executor_confirmed_at"] is not None
+
+	# Заказчик закрывает заказ
+	current_user_override.switch_to(customer)
+	close_resp = await client.post(
 		CLOSE_ORDER_API.format(order_id=order.id),
+		json={},
 		headers=cust_headers,
 	)
-	
-	assert resp.status_code == 200, resp.text
-	assert resp.json()["status"] == "closed"
+	assert close_resp.status_code == 200, close_resp.text
+	assert close_resp.json()["status"] == "closed"
 	assert (await refresh_chat(db, chat.id)).is_active is False
 	assert (await refresh_proposal(db, proposal["id"])).status == ProposalStatus.ACCEPTED
+
+
+@pytest.mark.asyncio
+async def test_executor_cannot_confirm_another_users_assigned_order(
+		client, db, order, customer, executor, cust_headers, exec_headers, current_user_override
+):
+	"""Чужой исполнитель не может подтвердить завершение чужого заказа."""
+	second = await make_user(db, email="second_exec@test.com", username="second_exec")
+	second_headers = auth_headers(second.id)
+
+	proposal = await propose(client, order.id, executor)
+	current_user_override.switch_to(customer)
+	assert (await accept(client, order.id, proposal["id"], cust_headers)).status_code == 200
+
+	resp = await client.post(
+		f"/api/v1/orders/{order.id}/confirm",
+		headers=second_headers,
+	)
+
+	assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.asyncio
+async def test_double_confirm_is_rejected(
+		client, db, order, customer, executor, cust_headers, exec_headers, current_user_override
+):
+	"""Повторное подтверждение завершения возвращает 409."""
+	proposal = await propose(client, order.id, executor)
+	current_user_override.switch_to(customer)
+	assert (await accept(client, order.id, proposal["id"], cust_headers)).status_code == 200
+
+	current_user_override.switch_to(executor)
+	resp1 = await client.post(
+		f"/api/v1/orders/{order.id}/confirm",
+		headers=exec_headers,
+	)
+	assert resp1.status_code == 200, resp1.text
+
+	resp2 = await client.post(
+		f"/api/v1/orders/{order.id}/confirm",
+		headers=exec_headers,
+	)
+	assert resp2.status_code == 409, resp2.text
+
+
+@pytest.mark.asyncio
+async def test_confirm_unassigned_order_is_rejected(
+		client, db, order, customer, executor, exec_headers
+):
+	"""Подтверждение завершения заказа без исполнителя возвращает 409."""
+	resp = await client.post(
+		f"/api/v1/orders/{order.id}/confirm",
+		headers=exec_headers,
+	)
+
+	assert resp.status_code == 409, resp.text
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,9 @@ from core.security import get_current_active_user
 from ..users.models import User
 from .models import OrderStatus
 from .schemas import (
+	OrderCloseRequest,
+	OrderConfirmRequest,
+	OrderConfirmResponse,
 	OrderCreate,
 	OrderFilters,
 	OrderProposalCreate,
@@ -138,14 +141,43 @@ async def update_order(
 	"/{order_id}/close",
 	response_model=OrderResponse,
 	summary="Закрытие заказа",
-	description="Закрытие заказа (для админа или владельца)"
+	description=(
+		"Закрытие заказа (для админа или владельца). Если заказ в статусе ASSIGNED, "
+		"требуется предварительное подтверждение исполнителем через /confirm."
+	),
 )
 async def close_order(
+		order_id: int,
+		close_data: OrderCloseRequest,
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		current_user: Annotated[User, Depends(get_current_active_user)],
+):
+		return await OrderService.close_order(
+			session, order_id, current_user.id, current_user.is_admin,
+			cancellation_reason=close_data.cancellation_reason,
+		)
+
+
+@router.post(
+	"/{order_id}/confirm",
+	response_model=OrderConfirmResponse,
+	summary="Подтверждение завершения работы исполнителем",
+	description=(
+		"Исполнитель подтверждает выполнение работы по заказу. "
+		"Доступно только автору принятого отклика, заказ должен быть в статусе ASSIGNED."
+	),
+)
+async def confirm_order_completion(
 		order_id: int,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-	return await OrderService.close_order(session, order_id, current_user.id, current_user.is_admin)
+		order = await OrderService.confirm_completion(session, order_id, current_user.id)
+		return OrderConfirmResponse(
+			id=order.id,
+			status=order.status,
+			executor_confirmed_at=order.executor_confirmed_at,
+		)
 
 
 @router.delete(

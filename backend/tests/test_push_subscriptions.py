@@ -156,6 +156,7 @@ async def test_push_integration_on_close_order(
     # Закрываем заказ — не должно падать, даже без VAPID настроек
     close_resp = await client.post(
         f"/api/v1/orders/{order.id}/close",
+        json={},
         headers=cust_headers,
     )
     assert close_resp.status_code == 200, close_resp.text
