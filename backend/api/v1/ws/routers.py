@@ -149,7 +149,7 @@ async def chat_events(
 		await websocket.close(code=_close_code(exc), reason=exc.code)
 		return
 	
-	await manager.connect(chat_id, websocket)
+	await manager.connect(chat_id, websocket, user_id=user.id, order_id=chat.order_id)
 	
 	try:
 		await websocket.send_json({
