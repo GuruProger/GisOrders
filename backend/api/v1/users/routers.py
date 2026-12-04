@@ -1,7 +1,7 @@
 import datetime
-from typing import Annotated
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,7 +29,9 @@ from .schemas import (
 	RefreshRequest,
 	ResetPasswordRequest,
 	Token,
+	UserAdminUpdate,
 	UserCreate,
+	UserListResponse,
 	UserPublicResponse,
 	UserResponse,
 	UserUpdate,
@@ -422,6 +424,41 @@ async def _set_user_active(
 
 
 @router.get(
+	"/",
+	response_model=UserListResponse,
+	summary="Список пользователей",
+	description="Получение списка пользователей с пагинацией и фильтрами (только для админов)"
+)
+async def get_users(
+		response: Response,
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		current_user: Annotated[User, Depends(get_current_active_user)],
+		page: int = Query(1, ge=1, description="Номер страницы"),
+		per_page: int = Query(20, ge=1, le=100, description="Количество элементов на странице"),
+		search: Optional[str] = Query(None, max_length=200, description="Поиск по имени и email"),
+		is_active: Optional[bool] = Query(None, description="Фильтр по активности"),
+		is_admin: Optional[bool] = Query(None, description="Фильтр по флагу администратора"),
+):
+	if not current_user.is_admin:
+		raise ForbiddenError(
+			"Недостаточно прав для просмотра списка пользователей",
+			code="admin_required",
+			resource="user",
+		)
+
+	total, users = await UserService.get_users(
+		session,
+		page=page,
+		per_page=per_page,
+		search=search,
+		is_active=is_active,
+		is_admin=is_admin,
+	)
+	response.headers["X-Total-Count"] = str(total)
+	return UserListResponse(users=users, total=total)
+
+
+@router.get(
 	"/{user_id}",
 	summary="Получение пользователя по ID",
 	description="Получение информации о пользователе по его идентификатору"
@@ -445,6 +482,38 @@ async def get_user_by_id(
 	
 	# Посторонние получают ограниченную информацию о пользователе
 	return UserPublicResponse.model_validate(user)
+
+
+@router.patch(
+	"/{user_id}",
+	response_model=UserResponse,
+	summary="Обновление пользователя",
+	description="Обновление данных пользователя админом (включая is_admin/is_active)"
+)
+async def update_user_admin(
+		user_id: int,
+		update_data: UserAdminUpdate,
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		current_user: Annotated[User, Depends(get_current_active_user)],
+):
+	if not current_user.is_admin:
+		raise ForbiddenError(
+			"Недостаточно прав для обновления пользователя",
+			code="admin_required",
+			resource="user",
+			resource_id=user_id,
+		)
+
+	if current_user.id == user_id:
+		raise BusinessRuleError(
+			"Нельзя изменить собственный аккаунт через этот эндпоинт",
+			code="self_update_forbidden",
+			resource="user",
+			resource_id=user_id,
+		)
+
+	update_dict = update_data.model_dump(exclude_unset=True)
+	return await UserService.update_user_admin(session, user_id, update_dict)
 
 
 @router.post(

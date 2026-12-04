@@ -230,6 +230,93 @@ class UserService:
 		return user
 	
 	@staticmethod
+	async def get_users(
+		session: AsyncSession,
+		page: int = 1,
+		per_page: int = 20,
+		search: Optional[str] = None,
+		is_active: Optional[bool] = None,
+		is_admin: Optional[bool] = None,
+	) -> tuple[int, list[User]]:
+		"""Возвращает (total, users) с фильтрами и пагинацией (только для админов)."""
+		from sqlalchemy import func
+
+		stmt = select(User)
+		count_stmt = select(func.count(User.id))
+
+		if search:
+			like = f"%{search}%"
+			cond = User.username.ilike(like) | User.email.ilike(like)
+			stmt = stmt.where(cond)
+			count_stmt = count_stmt.where(cond)
+
+		if is_active is not None:
+			stmt = stmt.where(User.is_active == is_active)
+			count_stmt = count_stmt.where(User.is_active == is_active)
+
+		if is_admin is not None:
+			stmt = stmt.where(User.is_admin == is_admin)
+			count_stmt = count_stmt.where(User.is_admin == is_admin)
+
+		total = (await session.execute(count_stmt)).scalar_one()
+
+		offset = (page - 1) * per_page
+		stmt = stmt.offset(offset).limit(per_page).order_by(User.id.desc())
+		result = await session.execute(stmt)
+		users = list(result.scalars().all())
+
+		return total, users
+
+	@staticmethod
+	async def update_user_admin(
+		session: AsyncSession,
+		user_id: int,
+		update_data: dict,
+	) -> User:
+		"""Обновление пользователя админом: можно менять любые поля, включая is_admin/is_active."""
+		stmt = select(User).where(User.id == user_id)
+		result = await session.execute(stmt)
+		user = result.scalar_one_or_none()
+
+		if not user:
+			raise NotFoundError(
+				"Пользователь не найден",
+				resource="user",
+				resource_id=user_id,
+			)
+
+		# Проверяем уникальность email/телефона, если они обновляются
+		if 'email' in update_data and update_data['email'] is not None and update_data['email'] != user.email:
+			stmt = select(User).where(User.email == update_data['email'], User.id != user_id)
+			if (await session.execute(stmt)).scalar_one_or_none():
+				raise ConflictError(
+					"Пользователь с таким email уже существует",
+					code="email_duplicate",
+					field="email",
+					resource="user",
+					resource_id=user_id,
+				)
+
+		if 'phone_number' in update_data and update_data['phone_number'] is not None and update_data['phone_number'] != user.phone_number:
+			stmt = select(User).where(User.phone_number == update_data['phone_number'], User.id != user_id)
+			if (await session.execute(stmt)).scalar_one_or_none():
+				raise ConflictError(
+					"Этот номер телефона уже используется другим пользователем",
+					code="phone_duplicate",
+					field="phone_number",
+					resource="user",
+					resource_id=user_id,
+				)
+
+		for field, value in update_data.items():
+			if value is not None and hasattr(user, field):
+				setattr(user, field, value)
+
+		await session.flush()
+		await session.refresh(user)
+		return user
+
+	@staticmethod
 	async def set_admin(session: AsyncSession, user_id: int, is_admin: bool) -> User:
 		stmt = select(User).where(User.id == user_id)
 		user = (await session.execute(stmt)).scalar_one_or_none()

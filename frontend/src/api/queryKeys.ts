@@ -1,5 +1,6 @@
 import type { FeedFilters, OrderStatus } from './types'
 import type { RoleMode } from '@/features/switch-role/model'
+import type { UserListFilters } from './users'
 
 /**
  * Single source of query keys for every screen. Keeping them in one factory
@@ -29,5 +30,8 @@ export const qk = {
     detail: (id: number) => ['chats', 'detail', id] as const,
     unread: () => ['chats', 'unread'] as const,
   },
-  users: { detail: (id: number) => ['users', 'detail', id] as const },
+  users: {
+    detail: (id: number) => ['users', 'detail', id] as const,
+    list: (filters?: UserListFilters) => ['users', 'list', filters] as const,
+  },
 } as const
