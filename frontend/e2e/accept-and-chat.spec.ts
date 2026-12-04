@@ -71,6 +71,9 @@ test('customer accepts a proposal and both sides chat', async ({
     const executorPage = await executorContext.newPage()
     await executorPage.goto(`/chats/${chatId}`)
     await expect(executorPage.getByText(proposalMessage, { exact: true })).toBeVisible()
+    // Wait until the executor's WebSocket is confirmed connected before the
+    // customer sends a message, otherwise the realtime delivery can be missed.
+    await expect(executorPage.getByTestId('ws-connected')).toBeVisible()
 
     const message = `E2E сообщение ${Date.now()}`
     await customerPage.getByLabel('Сообщение').fill(message)
