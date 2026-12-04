@@ -151,10 +151,10 @@ async def send_message(
 	# Фиксируем сообщение до рассылки, чтобы клиенты не увидели событие,
 	# которого ещё нет в БД
 	await session.commit()
-	await event_bus.publish(chat_id, {
+	await event_bus.publish({
 		"type": "message.created",
 		"message": response.model_dump(mode="json"),
-	})
+	}, chat_id=chat_id)
 	
 	return response
 
@@ -171,12 +171,12 @@ async def mark_as_read(
 ):
 	count = await MessageService.mark_messages_as_read(session, chat_id, current_user.id)
 	await session.commit()
-	await event_bus.publish(chat_id, {
+	await event_bus.publish({
 		"type": "message.read",
 		"chat_id": chat_id,
 		"user_id": current_user.id,
 		"count": count,
-	})
+	}, chat_id=chat_id)
 	return {"message": f"Отмечено {count} сообщений как прочитанных"}
 
 
