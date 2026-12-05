@@ -38,8 +38,16 @@ export async function fetchUsers(filters: UserListFilters = {}): Promise<UserLis
   if (filters.is_admin !== undefined) params.set('is_admin', String(filters.is_admin))
 
   const query = params.toString() ? `?${params.toString()}` : ''
-  const { data, total } = await apiRequest<User[]>(`/users/${query}`)
-  return { users: data, total: total ?? data.length }
+  const { data, total } = await apiRequest<User[] | UserListResponse>(`/users/${query}`)
+
+  // The backend returns `{ users, total }`; tolerate a bare array from older
+  // deployments so the admin table never receives a non-array `users` value.
+  if (Array.isArray(data)) {
+    return { users: data, total: total ?? data.length }
+  }
+
+  const users = data.users ?? []
+  return { users, total: data.total ?? total ?? users.length }
 }
 
 /** Partial user update payload for the admin PATCH endpoint. */
