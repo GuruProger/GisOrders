@@ -14,6 +14,7 @@ from .schemas import (
 	OrderConfirmResponse,
 	OrderCreate,
 	OrderFilters,
+	OrderListResponse,
 	OrderProposalCreate,
 	OrderProposalResponse,
 	OrderProposalUpdate,
@@ -58,13 +59,26 @@ async def get_my_orders(
 
 @router.get(
 	"/admin",
-	response_model=list[OrderResponse],
+	response_model=OrderListResponse,
 	summary="Все заказы (админ)",
-	description="Получение списка всех заказов. Доступно только администраторам."
+	description=(
+		"Получение списка всех заказов с фильтрами и пагинацией. "
+		"Доступно только администраторам."
+	)
 )
 async def get_all_orders(
+		response: Response,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
+		page: int = Query(1, ge=1, description="Номер страницы"),
+		per_page: int = Query(20, ge=1, le=100, description="Количество элементов на странице"),
+		status: Optional[OrderStatus] = Query(None, description="Фильтр по статусу заказа"),
+		customer_id: Optional[int] = Query(None, description="Фильтр по заказчику"),
+		tree_type: Optional[str] = Query(None, description="Фильтр по типу дерева"),
+		search: Optional[str] = Query(None, max_length=200, description="Поиск по названию и описанию"),
+		sort_by: str = Query("created_at", description="Поле для сортировки",
+		                     pattern="^(created_at|deadline|min_price)$"),
+		sort_order: str = Query("desc", description="Порядок сортировки", pattern="^(asc|desc)$"),
 ):
 	if not current_user.is_admin:
 		raise ForbiddenError(
@@ -72,7 +86,19 @@ async def get_all_orders(
 			code="order_admin_access_denied",
 			resource="order",
 		)
-	return await OrderService.get_all_orders(session)
+	total, orders = await OrderService.get_all_orders(
+		session,
+		page=page,
+		per_page=per_page,
+		status=status,
+		customer_id=customer_id,
+		tree_type=tree_type,
+		search=search,
+		sort_by=sort_by,
+		sort_order=sort_order,
+	)
+	response.headers["X-Total-Count"] = str(total)
+	return OrderListResponse(orders=orders, total=total)
 
 
 @router.get(

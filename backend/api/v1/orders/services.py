@@ -85,13 +85,62 @@ class OrderService:
 	@staticmethod
 	async def get_all_orders(
 			session: AsyncSession,
-	) -> list[Order]:
-		"""Возвращает все заказы без фильтра по пользователю (для админа)."""
-		stmt = select(Order).order_by(Order.created_at.desc())
+			page: int = 1,
+			per_page: int = 20,
+			status: Optional[OrderStatus] = None,
+			customer_id: Optional[int] = None,
+			tree_type: Optional[str] = None,
+			search: Optional[str] = None,
+			sort_by: str = "created_at",
+			sort_order: str = "desc",
+	) -> tuple[int, list[Order]]:
+		"""Возвращает (total, orders) для админского списка с фильтрами и пагинацией."""
+		conditions = []
+
+		if status is not None:
+			conditions.append(Order.status == status)
+
+		if customer_id is not None:
+			conditions.append(Order.customer_id == customer_id)
+
+		# Фильтрация по типу дерева (регистронезависимая, с нормализацией «ё»)
+		if tree_type:
+			conditions.append(
+				func.replace(func.lower(func.trim(Order.tree_type)), "ё", "е")
+				== normalize_tree_type(tree_type)
+			)
+
+		# Поиск по названию и описанию (спецсимволы LIKE ищутся буквально)
+		if search and search.strip():
+			pattern = f"%{_escape_like(search.strip())}%"
+			conditions.append(
+				or_(
+					Order.title.ilike(pattern, escape="\\"),
+					Order.description.ilike(pattern, escape="\\"),
+				)
+			)
+
+		count_stmt = select(func.count(Order.id)).where(*conditions)
+		total = int((await session.execute(count_stmt)).scalar_one())
+
+		sort_columns = {
+			"created_at": Order.created_at,
+			"deadline": Order.deadline,
+			"min_price": Order.min_price,
+		}
+		order_by = sort_columns.get(sort_by, Order.created_at)
+
+		stmt = select(Order).where(*conditions)
+		if sort_order == "asc":
+			stmt = stmt.order_by(order_by.asc(), Order.id.asc())
+		else:
+			stmt = stmt.order_by(order_by.desc(), Order.id.desc())
+
+		stmt = stmt.offset((page - 1) * per_page).limit(per_page)
 		result = await session.execute(stmt)
 		orders = list(result.scalars().all())
 		await OrderService._attach_proposals_count(session, orders)
-		return orders
+		return total, orders
 	
 	@staticmethod
 	def _available_conditions(executor_id: int, filters: OrderFilters) -> list:
@@ -256,8 +305,8 @@ class OrderService:
 				resource_id=order_id,
 			)
 		
-		# Проверяем, что заказ еще открыт
-		if order.status != OrderStatus.OPEN:
+		# Проверяем, что заказ еще открыт (админ может редактировать в любом статусе)
+		if order.status != OrderStatus.OPEN and not is_admin:
 			raise ConflictError(
 				"Нельзя редактировать заказ после выбора исполнителя или закрытия",
 				code="order_not_open",
@@ -326,8 +375,9 @@ class OrderService:
 			)
 		
 		# Если заказ в статусе ASSIGNED (есть выбранный исполнитель),
-		# закрытие требует предварительного подтверждения исполнителем
-		if order.status == OrderStatus.ASSIGNED:
+		# закрытие требует предварительного подтверждения исполнителем.
+		# Админ может закрыть заказ без подтверждения.
+		if order.status == OrderStatus.ASSIGNED and not is_admin:
 			if order.executor_confirmed_at is None:
 				raise ConflictError(
 					"Исполнитель ещё не подтвердил завершение работы. "
@@ -704,8 +754,9 @@ class OrderService:
 				resource_id=order_id,
 			)
 		
-		# Заказ с выбранным исполнителем нельзя удалить: сначала его нужно закрыть
-		if order.status == OrderStatus.ASSIGNED:
+		# Заказ с выбранным исполнителем нельзя удалить: сначала его нужно закрыть.
+		# Админ может удалить заказ в любом статусе.
+		if order.status == OrderStatus.ASSIGNED and not is_admin:
 			raise ConflictError(
 				"Нельзя удалить заказ, пока исполнитель выбран. Сначала закройте заказ",
 				code="order_assigned",

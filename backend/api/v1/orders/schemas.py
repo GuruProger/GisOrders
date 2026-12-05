@@ -118,6 +118,11 @@ class OrderResponse(BaseModel):
 	model_config = ConfigDict(from_attributes=True)
 
 
+class OrderListResponse(BaseModel):
+	orders: List[OrderResponse]
+	total: int
+
+
 # Схемы для OrderProposal
 class OrderProposalBase(BaseModel):
 	proposed_price: float = Field(..., gt=0)
