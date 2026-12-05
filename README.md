@@ -134,9 +134,42 @@ uv run uvicorn main:app --reload
 
 ```bash
 cd backend
+# существующий пользователь: находится по email и получает is_admin=true
 uv run python scripts/create_admin.py --email admin@example.com
-# для нового пользователя дополнительно: --username admin (пароль спросит интерактивно)
+
+# новый пользователь: нужны --username и пароль
+uv run python scripts/create_admin.py --email admin@example.com --username admin
+# пароль спросит интерактивно; для CI/скриптов его можно передать явно
+uv run python scripts/create_admin.py --email admin@example.com \
+  --username admin --password 'StrongPass123'
 ```
+
+Флаг `--password` делает запуск полностью неинтерактивным (getpass остаётся
+запасным вариантом). Повторный запуск для существующего email не меняет
+пароль, а только выдаёт права администратора и включает аккаунт.
+
+Для e2e-набора администратор должен существовать до запуска Playwright:
+
+```bash
+cd backend
+uv run python scripts/create_admin.py --email admin_test@example.com \
+  --username admin_test --password Testpass123
+```
+
+## Админ-панель
+
+Администратору доступны отдельные экраны и API:
+
+- `/admin` — дашборд со сводной статистикой (`GET /admin/stats`);
+- `/admin/users` — поиск, фильтры по активности и роли, блокировка и
+  разблокировка, выдача и снятие прав администратора, удаление пользователей
+  (с подтверждением в диалоге). Собственный аккаунт защищён от этих действий;
+- `/admin/orders` — все заказы сервиса с расширенной информацией о статусе,
+  закрытии и подтверждении исполнителем.
+
+Модерация выполняется через админские эндпоинты: список и изменение
+пользователей, блокировка/разблокировка, удаление, а также просмотр всех
+заказов. Не-администратор видит на страницах панели «Доступ запрещён».
 
 ## Переменные окружения
 
@@ -167,8 +200,9 @@ uv run python scripts/create_admin.py --email admin@example.com
 
 | Группа | Маршруты |
 |---|---|
-| Пользователи | `POST /users/register`, `POST /users/login`, `POST /users/login/json`, `POST /users/refresh`, `POST /users/logout`, `GET/PATCH/DELETE /users/me`, `POST /users/me/password`, `GET /users/{id}`, `DELETE /users/{id}` (admin), `POST /users/{id}/block`, `POST /users/{id}/unblock` (admin) |
-| Заказы | `POST /orders/`, `GET /orders/my`, `GET /orders/available`, `GET/PATCH/DELETE /orders/{id}`, `POST /orders/{id}/close` |
+| Пользователи | `POST /users/register`, `POST /users/login`, `POST /users/login/json`, `POST /users/refresh`, `POST /users/logout`, `GET/PATCH/DELETE /users/me`, `POST /users/me/password`, `GET /users/{id}`, `GET /users/` (admin: `page`, `per_page`, `search`, `is_active`, `is_admin`; `X-Total-Count`), `PATCH /users/{id}` (admin, включая `is_admin`/`is_active`), `DELETE /users/{id}` (admin), `POST /users/{id}/block`, `POST /users/{id}/unblock` (admin) |
+| Заказы | `POST /orders/`, `GET /orders/my`, `GET /orders/available`, `GET/PATCH/DELETE /orders/{id}`, `POST /orders/{id}/close`, `GET /orders/admin` (admin: `page`, `per_page`, `status`, `customer_id`, `tree_type`, `search`, `sort_by`, `sort_order`; `X-Total-Count`) |
+| Админ-панель | `GET /admin/stats` (admin; счётчики пользователей, заказов, откликов, чатов и сообщений) |
 | Отклики | `POST/GET /orders/{id}/proposals`, `GET /orders/proposals/my`, `GET/PATCH/DELETE /orders/proposals/{id}`, `POST /orders/{id}/proposals/{proposal_id}/accept` |
 | Чаты | `GET /chats/my`, `GET /chats/unread/count`, `GET /chats/{id}`, `POST /chats/{id}/messages`, `POST /chats/{id}/read`, `POST /chats/{id}/close` |
 | Загрузки | `POST /uploads/images` (multipart `file`); файлы отдаются с `/media/...` |
@@ -249,8 +283,10 @@ npx playwright test                     # e2e: backend :8000 + Vite :5173
 
 E2E-сценарии сами создают тестовые аккаунты через API
 (`customer_test@example.com` / `executor_test@example.com`, пароль
-`Testpass123`). Vite Playwright запускает автоматически, бэкенд должен быть
-запущен заранее.
+`Testpass123`). Администратора `admin_test@example.com` нужно создать заранее
+через `backend/scripts/create_admin.py` (см. раздел «Администратор»): публичная
+регистрация не выдаёт права администратора. Vite Playwright запускает
+автоматически, бэкенд должен быть запущен заранее.
 
 ### CI
 
