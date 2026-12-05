@@ -1,4 +1,4 @@
-import type { FeedFilters, Order, OrderStatus } from './types'
+import type { FeedFilters, Order, OrderStatus, SortField, SortOrder } from './types'
 import { apiRequest } from './client'
 
 export const FEED_PAGE_SIZE = 20
@@ -69,10 +69,55 @@ export async function fetchMyOrders(status?: OrderStatus): Promise<Order[]> {
   return data
 }
 
-/** All orders for the admin panel (administrators only). */
-export async function fetchAdminOrders(): Promise<Order[]> {
-  const { data } = await apiRequest<Order[]>('/orders/admin')
-  return data
+/** Filters for the admin orders list. */
+export interface AdminOrderFilters {
+  page?: number
+  per_page?: number
+  status?: OrderStatus
+  customer_id?: number
+  tree_type?: string
+  search?: string
+  sort_by?: SortField
+  sort_order?: SortOrder
+}
+
+/** Page of orders returned by the admin list endpoint. */
+export interface AdminOrdersResponse {
+  orders: Order[]
+  total: number
+}
+
+/**
+ * All orders for the admin panel (administrators only). The backend may answer
+ * with a `{ orders, total }` body or a bare array plus `X-Total-Count`; both
+ * shapes are accepted so the frontend tolerates either deployment.
+ */
+export async function fetchAdminOrders(
+  filters: AdminOrderFilters = {},
+): Promise<AdminOrdersResponse> {
+  const params = new URLSearchParams()
+  if (filters.page !== undefined) params.set('page', String(filters.page))
+  if (filters.per_page !== undefined) params.set('per_page', String(filters.per_page))
+  if (filters.status) params.set('status', filters.status)
+  if (filters.customer_id !== undefined) {
+    params.set('customer_id', String(filters.customer_id))
+  }
+  if (filters.tree_type) params.set('tree_type', filters.tree_type)
+  if (filters.search) params.set('search', filters.search)
+  if (filters.sort_by) params.set('sort_by', filters.sort_by)
+  if (filters.sort_order) params.set('sort_order', filters.sort_order)
+
+  const query = params.toString() ? `?${params.toString()}` : ''
+  const { data, total } = await apiRequest<Order[] | AdminOrdersResponse>(
+    `/orders/admin${query}`,
+  )
+
+  if (Array.isArray(data)) {
+    return { orders: data, total: total ?? data.length }
+  }
+
+  const orders = data.orders ?? []
+  return { orders, total: total ?? data.total ?? orders.length }
 }
 
 export async function fetchOrder(id: number): Promise<Order> {
