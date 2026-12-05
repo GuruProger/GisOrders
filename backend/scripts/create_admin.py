@@ -65,7 +65,10 @@ def parse_args() -> argparse.Namespace:
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--email", required=True, help="email пользователя")
 	parser.add_argument("--username", help="username (только для нового пользователя)")
-	parser.add_argument("--password", help="пароль (только для нового пользователя)")
+	parser.add_argument(
+		"--password",
+		help="пароль нового пользователя; без флага запрашивается через getpass",
+	)
 	return parser.parse_args()
 
 

@@ -156,6 +156,10 @@ jobs:
       # of making repeated suite runs flaky.
       LOGIN_RATE_LIMIT: "1000"
       FORGOT_PASSWORD_RATE_LIMIT: "1000"
+      # The admin scenario registers a throwaway user in each project (and
+      # repeated suite runs add more), which would exceed the default 5/hour
+      # registration limit. Rate limiting itself is covered by backend tests.
+      REGISTER_RATE_LIMIT: "1000"
 
     steps:
       - uses: actions/checkout@v4
@@ -180,6 +184,14 @@ jobs:
           done
           cat /tmp/backend.log
           exit 1
+
+      - name: Provision admin account
+        working-directory: backend
+        run: |
+          uv run python scripts/create_admin.py \
+            --email admin_test@example.com \
+            --username admin_test \
+            --password Testpass123
 
       - uses: actions/setup-node@v4
         with:
