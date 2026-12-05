@@ -7,6 +7,8 @@ import { navItems } from './nav-items'
 
 export interface BottomNavProps {
   mode: RoleMode
+  /** Whether the current user is an administrator; shows admin links. */
+  isAdmin: boolean
   /** Unread messages total; only the chat item renders it. */
   unreadCount?: number
 }
@@ -18,7 +20,7 @@ const linkClasses = ({ isActive }: { isActive: boolean }): string =>
   )
 
 /** Fixed bottom navigation shown below the 1024 px breakpoint. */
-export function BottomNav({ mode, unreadCount = 0 }: BottomNavProps) {
+export function BottomNav({ mode, isAdmin, unreadCount = 0 }: BottomNavProps) {
   return (
     <nav
       role="navigation"
@@ -26,7 +28,7 @@ export function BottomNav({ mode, unreadCount = 0 }: BottomNavProps) {
       className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]"
     >
       <ul className="mx-auto grid max-w-6xl grid-cols-5">
-        {navItems(mode).map((item) => (
+        {navItems(mode, isAdmin).map((item) => (
           <li key={item.to}>
             <NavLink to={item.to} end={item.to === '/'} className={linkClasses}>
               <NavIcon name={item.icon} />

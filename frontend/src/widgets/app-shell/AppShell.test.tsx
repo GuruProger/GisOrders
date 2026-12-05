@@ -60,3 +60,22 @@ test('shows the unread count badge on the chats navigation item', async () => {
 
   expect(await screen.findByLabelText('3 непрочитанных')).toBeInTheDocument()
 })
+
+test('admin user sees admin navigation links', () => {
+  const adminUser: User = { ...user, is_admin: true }
+  useSession.setState({ user: adminUser, status: 'authenticated' })
+
+  render(<AppShell />, { wrapper: TestProviders })
+
+  expect(screen.getByRole('link', { name: 'Пользователи' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Заказы' })).toBeInTheDocument()
+})
+
+test('non-admin user does not see admin navigation links', () => {
+  useSession.setState({ user, status: 'authenticated' })
+
+  render(<AppShell />, { wrapper: TestProviders })
+
+  expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Заказы' })).not.toBeInTheDocument()
+})
