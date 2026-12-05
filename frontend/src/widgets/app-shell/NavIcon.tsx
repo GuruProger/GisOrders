@@ -33,6 +33,12 @@ const glyphs: Record<NavIconName, ReactNode> = {
       <path d="M4 21a8 8 0 0 1 16 0" />
     </>
   ),
+  shield: (
+    <>
+      <path d="M12 2L2 7l1 14 9-2 9 2 1-14L12 2z" />
+      <path d="M12 8v8M8 12l8-4-8-4M8 16l8 4-8 4" />
+    </>
+  ),
 }
 
 export interface NavIconProps {

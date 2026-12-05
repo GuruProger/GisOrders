@@ -43,7 +43,15 @@ const tabClasses = ({ isActive }: { isActive: boolean }): string =>
   )
 
 /** Inline tab row shown from 1024 px upwards. */
-function DesktopNav({ mode, unreadCount = 0 }: { mode: RoleMode; unreadCount?: number }) {
+function DesktopNav({
+  mode,
+  isAdmin,
+  unreadCount = 0,
+}: {
+  mode: RoleMode
+  isAdmin: boolean
+  unreadCount?: number
+}) {
   return (
     <nav
       role="navigation"
@@ -51,7 +59,7 @@ function DesktopNav({ mode, unreadCount = 0 }: { mode: RoleMode; unreadCount?: n
       className="border-b border-line bg-card"
     >
       <ul className="mx-auto flex w-full max-w-6xl gap-1 px-4">
-        {navItems(mode).map((item) => (
+        {navItems(mode, isAdmin).map((item) => (
           <li key={item.to}>
             <NavLink to={item.to} end={item.to === '/'} className={tabClasses}>
               <NavIcon name={item.icon} />
@@ -74,6 +82,8 @@ export function AppShell() {
   const [mode] = useRoleMode()
   const isDesktop = useIsDesktop()
   const status = useSession((state) => state.status)
+  const user = useSession((state) => state.user)
+  const isAdmin = user?.is_admin ?? false
 
   // One shared unread counter feeds both navigation variants (ruling P37).
   const unread = useQuery({
@@ -89,7 +99,9 @@ export function AppShell() {
     <div className="flex min-h-dvh flex-col bg-surface">
       <Header />
 
-      {isDesktop ? <DesktopNav mode={mode} unreadCount={unreadCount} /> : null}
+      {isDesktop ? (
+        <DesktopNav mode={mode} isAdmin={isAdmin} unreadCount={unreadCount} />
+      ) : null}
 
       <main
         className={cn(
@@ -100,7 +112,9 @@ export function AppShell() {
         <Outlet />
       </main>
 
-      {isDesktop ? null : <BottomNav mode={mode} unreadCount={unreadCount} />}
+      {isDesktop ? null : (
+        <BottomNav mode={mode} isAdmin={isAdmin} unreadCount={unreadCount} />
+      )}
     </div>
   )
 }
