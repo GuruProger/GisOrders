@@ -9,6 +9,7 @@ export interface NavItem {
 }
 
 const adminItems: NavItem[] = [
+  { to: '/admin', label: 'Дашборд', icon: 'shield' },
   { to: '/admin/users', label: 'Пользователи', icon: 'shield' },
   { to: '/admin/orders', label: 'Заказы', icon: 'shield' },
 ]

@@ -570,3 +570,17 @@ test('edit mode prefills the order and disables fields when it is not open', asy
   expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
   expect(screen.getByText(/Редактирование недоступно/)).toBeInTheDocument()
 })
+
+test('admin can edit an order that is not open', async () => {
+  useSession.setState({ user: { ...user, is_admin: true }, status: 'authenticated' })
+  server.use(
+    http.get('/api/v1/orders/1', () =>
+      HttpResponse.json({ ...order, status: 'assigned', photos: [] }),
+    ),
+  )
+
+  renderEdit(1)
+
+  expect(await screen.findByLabelText('Название')).not.toBeDisabled()
+  expect(screen.queryByText(/Редактирование недоступно/)).not.toBeInTheDocument()
+})

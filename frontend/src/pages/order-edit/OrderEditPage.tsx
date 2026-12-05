@@ -6,6 +6,7 @@ import { createOrder, updateOrder } from '@/api/orders'
 import { qk } from '@/api/queryKeys'
 import { useToast } from '@/app/providers'
 import type { Point } from '@/entities/order/lib/distance'
+import { useSession } from '@/features/auth/session'
 import { PickPointMap } from '@/features/pick-point/PickPointMap'
 import { PhotoUploader } from '@/features/upload-photos/PhotoUploader'
 import { TREE_TYPES } from '@/shared/config/trees'
@@ -47,6 +48,7 @@ export function OrderEditPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const user = useSession((state) => state.user)
 
   // The draft is read once: it is the source for form values, the map point
   // and the uploaded photo list, so a reload restores the whole screen.
@@ -72,7 +74,9 @@ export function OrderEditPage() {
   })
 
   const order = isEdit ? orderQuery.data : undefined
-  const locked = isEdit && order !== undefined && order.status !== 'open'
+  // Owners may edit only open orders; administrators moderate any status.
+  const locked =
+    isEdit && order !== undefined && order.status !== 'open' && user?.is_admin !== true
 
   // Prefill once the order arrives; photos and the point come from the server.
   useEffect(() => {

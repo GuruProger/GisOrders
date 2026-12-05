@@ -1,4 +1,5 @@
 import type { FeedFilters, OrderStatus } from './types'
+import type { AdminOrderFilters } from './orders'
 import type { RoleMode } from '@/features/switch-role/model'
 import type { UserListFilters } from './users'
 
@@ -18,6 +19,7 @@ export const qk = {
     map: (mode: RoleMode, filters: FeedFilters) => ['orders', 'map', mode, filters] as const,
     my: (status?: OrderStatus) => ['orders', 'my', status ?? 'all'] as const,
     detail: (id: number) => ['orders', 'detail', id] as const,
+    admin: (filters?: AdminOrderFilters) => ['orders', 'admin', filters] as const,
   },
   proposals: {
     all: ['proposals'] as const,
@@ -33,5 +35,8 @@ export const qk = {
   users: {
     detail: (id: number) => ['users', 'detail', id] as const,
     list: (filters?: UserListFilters) => ['users', 'list', filters] as const,
+  },
+  admin: {
+    stats: () => ['admin', 'stats'] as const,
   },
 } as const

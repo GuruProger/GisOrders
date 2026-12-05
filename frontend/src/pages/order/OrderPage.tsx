@@ -81,7 +81,9 @@ export function OrderPage() {
 
   // Ownership is computed before the early returns so hooks below keep their order.
   const isOwner = user !== null && order !== null && user.id === order.customer_id
-  const canRespond = !isOwner && order?.status === 'open'
+  // Administrators may manage (and edit) any order, just like its owner.
+  const canManage = isOwner || user?.is_admin === true
+  const canRespond = !canManage && order?.status === 'open'
 
   const close = useMutation({
     mutationFn: () => closeOrder(id),
@@ -113,10 +115,10 @@ export function OrderPage() {
     },
   })
 
-  // Only a non-owner executor needs the proposals list; owners and
-  // customer-mode visitors never fetch it (ruling P28). Assigned orders need it
+  // Only a non-owner, non-admin executor needs the proposals list; owners,
+  // administrators and customer-mode visitors never fetch it (ruling P28). Assigned orders need it
   // too, to show the executor whether their own proposal was accepted.
-  const needsMyProposal = !isOwner && (order?.status === 'open' || order?.status === 'assigned')
+  const needsMyProposal = !canManage && (order?.status === 'open' || order?.status === 'assigned')
   const mineQuery = useQuery({
     queryKey: qk.proposals.mine(),
     queryFn: fetchMyProposals,
@@ -332,7 +334,7 @@ export function OrderPage() {
         </section>
       )}
 
-      {isOwner && order.status === 'open' && (
+      {canManage && order.status === 'open' && (
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => navigate(`/orders/${order.id}/edit`)}>
             Редактировать

@@ -80,6 +80,48 @@ export interface TokenPair {
   user: User
 }
 
+export interface AdminStatsUsers {
+  total: number
+  active: number
+  blocked: number
+  admins: number
+}
+
+export interface AdminStatsOrders {
+  total: number
+  open: number
+  assigned: number
+  completed: number
+  closed: number
+}
+
+export interface AdminStatsProposals {
+  total: number
+  pending: number
+  accepted: number
+  rejected: number
+}
+
+export interface AdminStatsChats {
+  total: number
+  active: number
+  inactive: number
+}
+
+export interface AdminStatsMessages {
+  total: number
+  unread: number
+}
+
+/** Aggregate counts rendered by the admin dashboard. */
+export interface AdminStats {
+  users: AdminStatsUsers
+  orders: AdminStatsOrders
+  proposals: AdminStatsProposals
+  chats: AdminStatsChats
+  messages: AdminStatsMessages
+}
+
 /**
  * UI filter state of the feed, stored in the address bar. The API uses
  * snake_case names and a different subset of fields; `api/orders.ts` maps
