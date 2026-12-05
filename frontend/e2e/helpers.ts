@@ -9,6 +9,7 @@ import {
 export const BASE_URL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
 export const CUSTOMER_EMAIL = process.env.E2E_CUSTOMER_EMAIL ?? 'customer_test@example.com'
 export const EXECUTOR_EMAIL = process.env.E2E_EXECUTOR_EMAIL ?? 'executor_test@example.com'
+export const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL ?? 'admin_test@example.com'
 export const PASSWORD = process.env.E2E_PASSWORD ?? 'Testpass123'
 
 /** Central Moscow; specs create their orders around it to fit the default 10 km radius. */
