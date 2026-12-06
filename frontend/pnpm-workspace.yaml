@@ -1,6 +1,6 @@
 allowBuilds:
-  esbuild: set this to true or false
-  msw: set this to true or false
+  esbuild: true
+  msw: true
 overrides:
   glob@^11.0.1: 14.0.6
   minimatch@^10.2.6: 11.0.8
