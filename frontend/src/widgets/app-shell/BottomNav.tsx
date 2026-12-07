@@ -27,7 +27,12 @@ export function BottomNav({ mode, isAdmin, unreadCount = 0 }: BottomNavProps) {
       aria-label="Основная навигация"
       className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]"
     >
-      <ul className="mx-auto grid max-w-6xl grid-cols-5">
+      <ul
+        className={cn(
+          'mx-auto grid max-w-6xl',
+          isAdmin ? 'grid-cols-4' : 'grid-cols-5',
+        )}
+      >
         {navItems(mode, isAdmin).map((item) => (
           <li key={item.to}>
             <NavLink to={item.to} end={item.to === '/'} className={linkClasses}>

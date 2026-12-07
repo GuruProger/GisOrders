@@ -76,7 +76,8 @@ function DesktopNav({
 /**
  * Authenticated application frame: header, exactly one navigation variant and
  * the routed page. The mobile variant is fixed to the bottom, so the content
- * keeps 64 px + the safe-area inset of clearance.
+ * keeps 64 px of clearance, or 128 px for administrators whose eight items
+ * wrap into two rows, plus the safe-area inset.
  */
 export function AppShell() {
   const [mode] = useRoleMode()
@@ -106,7 +107,11 @@ export function AppShell() {
       <main
         className={cn(
           'mx-auto w-full max-w-6xl flex-1 px-4 pt-6',
-          isDesktop ? 'pb-10' : 'pb-[calc(4rem+env(safe-area-inset-bottom))]',
+          isDesktop
+            ? 'pb-10'
+            : isAdmin
+              ? 'pb-[calc(8rem+env(safe-area-inset-bottom))]'
+              : 'pb-[calc(4rem+env(safe-area-inset-bottom))]',
         )}
       >
         <Outlet />
