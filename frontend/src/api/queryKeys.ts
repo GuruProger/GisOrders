@@ -1,4 +1,4 @@
-import type { FeedFilters, OrderStatus } from './types'
+import type { AdminAuditFilters, FeedFilters, OrderStatus } from './types'
 import type { AdminOrderFilters } from './orders'
 import type { RoleMode } from '@/features/switch-role/model'
 import type { UserListFilters } from './users'
@@ -38,5 +38,6 @@ export const qk = {
   },
   admin: {
     stats: () => ['admin', 'stats'] as const,
+    audit: (filters?: AdminAuditFilters) => ['admin', 'audit', filters] as const,
   },
 } as const

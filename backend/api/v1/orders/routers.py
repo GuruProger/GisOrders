@@ -1,12 +1,13 @@
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import db_helper
 from core.errors import ForbiddenError, NotFoundError
 from core.security import get_current_active_user
 
+from ..admin.audit import AdminAuditAction, record_admin_action
 from ..users.models import User
 from .models import OrderStatus
 from .schemas import (
@@ -25,6 +26,19 @@ from .schemas import (
 from .services import OrderProposalService, OrderService
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+# Только эти имена полей попадают в журнал: значения не сохраняются,
+# описание/адрес/фото/координаты исключены как персональные и геоданные.
+ORDER_AUDIT_FIELDS = {
+	"title",
+	"min_price",
+	"max_price",
+	"deadline",
+	"tree_type",
+	"tree_height",
+	"tree_diameter",
+}
+PROPOSAL_AUDIT_FIELDS = {"proposed_price"}
 
 
 # Эндпоинты для заказов
@@ -174,11 +188,27 @@ async def get_order_by_id(
 async def update_order(
 		order_id: int,
 		update_data: OrderUpdate,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
 	update_dict = update_data.model_dump(exclude_unset=True)
-	return await OrderService.update_order(session, order_id, update_dict, current_user.id, current_user.is_admin)
+	changed_fields = sorted(set(update_dict) & ORDER_AUDIT_FIELDS)
+	order = await OrderService.update_order(
+		session, order_id, update_dict, current_user.id, current_user.is_admin
+	)
+	if current_user.is_admin:
+		await record_admin_action(
+			session,
+			actor=current_user,
+			action=AdminAuditAction.ORDER_UPDATE,
+			target_type="order",
+			target_id=order.id,
+			target_label=order.title,
+			changes={"fields": changed_fields} if changed_fields else None,
+			request=request,
+		)
+	return order
 
 
 @router.post(
@@ -193,13 +223,29 @@ async def update_order(
 async def close_order(
 		order_id: int,
 		close_data: OrderCloseRequest,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-		return await OrderService.close_order(
-			session, order_id, current_user.id, current_user.is_admin,
+		is_admin = current_user.is_admin
+		before = await OrderService.get_order_by_id(session, order_id) if is_admin else None
+		old_status = before.status.value if before is not None else None
+		order = await OrderService.close_order(
+			session, order_id, current_user.id, is_admin,
 			cancellation_reason=close_data.cancellation_reason,
 		)
+		if is_admin:
+			await record_admin_action(
+				session,
+				actor=current_user,
+				action=AdminAuditAction.ORDER_CLOSE,
+				target_type="order",
+				target_id=order.id,
+				target_label=order.title,
+				changes={"status": {"from": old_status, "to": order.status.value}},
+				request=request,
+			)
+		return order
 
 
 @router.post(
@@ -232,12 +278,26 @@ async def confirm_order_completion(
 )
 async def delete_order(
 		order_id: int,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	is_admin = current_user.is_admin
+	target = await OrderService.get_order_by_id(session, order_id) if is_admin else None
+	target_label = target.title if target is not None else None
 	await OrderService.delete_order(
-		session, order_id, current_user.id, current_user.is_admin
+		session, order_id, current_user.id, is_admin
 	)
+	if is_admin:
+		await record_admin_action(
+			session,
+			actor=current_user,
+			action=AdminAuditAction.ORDER_DELETE,
+			target_type="order",
+			target_id=order_id,
+			target_label=target_label,
+			request=request,
+		)
 
 
 # Эндпоинты для предложений
@@ -271,12 +331,32 @@ async def create_proposal(
 async def accept_proposal(
 		order_id: int,
 		proposal_id: int,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-	return await OrderService.accept_proposal(
-		session, order_id, proposal_id, current_user.id, current_user.is_admin
+	is_admin = current_user.is_admin
+	order = await OrderService.get_order_by_id(session, order_id) if is_admin else None
+	order_title = order.title if order is not None else None
+	old_order_status = order.status.value if order is not None else None
+	proposal = await OrderService.accept_proposal(
+		session, order_id, proposal_id, current_user.id, is_admin
 	)
+	if is_admin:
+		changes = {"status": {"from": "pending", "to": proposal.status.value}}
+		if old_order_status is not None:
+			changes["order_status"] = {"from": old_order_status, "to": "assigned"}
+		await record_admin_action(
+			session,
+			actor=current_user,
+			action=AdminAuditAction.PROPOSAL_ACCEPT,
+			target_type="proposal",
+			target_id=proposal.id,
+			target_label=order_title,
+			changes=changes,
+			request=request,
+		)
+	return proposal
 
 
 @router.get(
@@ -348,13 +428,34 @@ async def get_proposal_by_id(
 async def update_proposal(
 		proposal_id: int,
 		update_data: OrderProposalUpdate,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
 	update_dict = update_data.model_dump(exclude_unset=True)
-	return await OrderProposalService.update_proposal(
-		session, proposal_id, update_dict, current_user.id, current_user.is_admin
+	changed_fields = sorted(set(update_dict) & PROPOSAL_AUDIT_FIELDS)
+	is_admin = current_user.is_admin
+	target = (
+		await OrderProposalService.get_proposal_by_id(session, proposal_id)
+		if is_admin
+		else None
 	)
+	target_label = target.order.title if target is not None and target.order is not None else None
+	proposal = await OrderProposalService.update_proposal(
+		session, proposal_id, update_dict, current_user.id, is_admin
+	)
+	if is_admin:
+		await record_admin_action(
+			session,
+			actor=current_user,
+			action=AdminAuditAction.PROPOSAL_UPDATE,
+			target_type="proposal",
+			target_id=proposal.id,
+			target_label=target_label,
+			changes={"fields": changed_fields} if changed_fields else None,
+			request=request,
+		)
+	return proposal
 
 
 @router.delete(
@@ -365,9 +466,27 @@ async def update_proposal(
 )
 async def delete_proposal(
 		proposal_id: int,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-	await OrderProposalService.delete_proposal(
-		session, proposal_id, current_user.id, current_user.is_admin
+	is_admin = current_user.is_admin
+	target = (
+		await OrderProposalService.get_proposal_by_id(session, proposal_id)
+		if is_admin
+		else None
 	)
+	target_label = target.order.title if target is not None and target.order is not None else None
+	await OrderProposalService.delete_proposal(
+		session, proposal_id, current_user.id, is_admin
+	)
+	if is_admin:
+		await record_admin_action(
+			session,
+			actor=current_user,
+			action=AdminAuditAction.PROPOSAL_DELETE,
+			target_type="proposal",
+			target_id=proposal_id,
+			target_label=target_label,
+			request=request,
+		)

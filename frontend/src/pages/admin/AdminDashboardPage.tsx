@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router'
 
 import { fetchAdminStats } from '@/api/admin'
 import { qk } from '@/api/queryKeys'
@@ -123,6 +124,21 @@ export function AdminDashboardPage() {
   return (
     <section className="flex flex-col gap-4">
       <h1 className="text-2xl font-semibold text-forest-900">Дашборд</h1>
+
+      <Card className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-lg font-semibold text-forest-900">Журнал действий</h2>
+          <p className="text-sm text-muted-strong">
+            История успешных административных изменений и решений по заказам.
+          </p>
+        </div>
+        <Link
+          to="/admin/audit"
+          className="inline-flex min-h-11 items-center justify-center rounded-xl bg-sage-100 px-4 font-medium text-moss-600 transition-colors hover:bg-sage-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
+        >
+          Открыть журнал
+        </Link>
+      </Card>
 
       <StatSection title="Пользователи">
         <StatTile label="Всего" value={data.users.total} />

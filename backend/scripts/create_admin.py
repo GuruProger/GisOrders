@@ -21,6 +21,7 @@ from sqlalchemy import select
 # При запуске файлом sys.path содержит scripts/, а не backend/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from api.v1.admin.audit import AdminAuditAction, record_admin_action  # noqa: E402
 from api.v1.users.models import User  # noqa: E402
 from api.v1.users.schemas import UserCreate  # noqa: E402
 from core.auth import get_password_hash  # noqa: E402
@@ -33,8 +34,18 @@ async def create_or_promote(email: str, username: str | None, password: str | No
 		user = (await session.execute(stmt)).scalar_one_or_none()
 		
 		if user:
+			was_admin = user.is_admin
 			user.is_admin = True
 			user.is_active = True
+			await record_admin_action(
+				session,
+				actor=None,
+				action=AdminAuditAction.CLI_GRANT_ADMIN,
+				target_type="user",
+				target_id=user.id,
+				target_label=user.username,
+				changes={"is_admin": {"from": was_admin, "to": True}},
+			)
 			await session.commit()
 			return f"Пользователь {email} назначен администратором"
 		
@@ -57,6 +68,16 @@ async def create_or_promote(email: str, username: str | None, password: str | No
 			is_active=True,
 		)
 		session.add(user)
+		await session.flush()
+		await record_admin_action(
+			session,
+			actor=None,
+			action=AdminAuditAction.CLI_GRANT_ADMIN,
+			target_type="user",
+			target_id=user.id,
+			target_label=user.username,
+			changes={"is_admin": {"from": False, "to": True}},
+		)
 		await session.commit()
 		return f"Создан администратор {email} (id={user.id})"
 

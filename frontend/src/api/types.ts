@@ -129,6 +129,41 @@ export interface AdminStats {
   messages: AdminStatsMessages
 }
 
+/** One append-only admin audit entry as returned by `GET /admin/audit`. */
+export interface AdminAuditEntry {
+  id: number
+  actor_id: number | null
+  actor_username: string
+  action: string
+  target_type: string
+  target_id: number | null
+  target_label: string | null
+  changes: Record<string, unknown> | null
+  request_id: string | null
+  created_at: string
+}
+
+/** Filters accepted by the admin audit list endpoint. */
+export interface AdminAuditFilters {
+  page?: number
+  per_page?: number
+  action?: string
+  actor_id?: number
+  target_type?: string
+  target_id?: number
+  /** `YYYY-MM-DD` or a full ISO timestamp; date-only values start the day. */
+  date_from?: string
+  /** `YYYY-MM-DD` or a full ISO timestamp; date-only values end the day. */
+  date_to?: string
+  sort_order?: SortOrder
+}
+
+/** A page of audit entries; `total` is mirrored by `X-Total-Count`. */
+export interface AdminAuditResponse {
+  entries: AdminAuditEntry[]
+  total: number
+}
+
 /**
  * UI filter state of the feed, stored in the address bar. The API uses
  * snake_case names and a different subset of fields; `api/orders.ts` maps

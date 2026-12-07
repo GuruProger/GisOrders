@@ -1,6 +1,7 @@
-from datetime import date
+from datetime import date, datetime
+from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class UserStats(BaseModel):
@@ -48,3 +49,25 @@ class AdminStatsResponse(BaseModel):
 	proposals: ProposalStats
 	chats: ChatStats
 	messages: MessageStats
+
+
+class AdminAuditLogResponse(BaseModel):
+	"""Одна запись неизменяемого журнала административных действий."""
+
+	model_config = ConfigDict(from_attributes=True)
+
+	id: int
+	actor_id: Optional[int]
+	actor_username: str
+	action: str
+	target_type: str
+	target_id: Optional[int]
+	target_label: Optional[str]
+	changes: Optional[dict]
+	request_id: Optional[str]
+	created_at: datetime
+
+
+class AdminAuditLogListResponse(BaseModel):
+	entries: list[AdminAuditLogResponse]
+	total: int

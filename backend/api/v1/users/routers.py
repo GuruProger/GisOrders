@@ -18,6 +18,7 @@ from core.errors import (
 from core.rate_limit import RateLimiter, build_rate_limiter
 from core.security import get_current_active_user
 
+from ..admin.audit import AdminAuditAction, record_admin_action
 from .models import User
 from .schemas import (
 	ForgotPasswordRequest,
@@ -346,6 +347,7 @@ async def delete_current_user(
 )
 async def delete_user(
 		user_id: int,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
@@ -367,7 +369,18 @@ async def delete_user(
 			resource_id=user_id,
 		)
 	
+	target = await UserService.get_user_by_id(session, user_id)
+	target_label = target.username if target is not None else None
 	await UserService.delete_user(session, user_id)
+	await record_admin_action(
+		session,
+		actor=current_user,
+		action=AdminAuditAction.USER_DELETE,
+		target_type="user",
+		target_id=user_id,
+		target_label=target_label,
+		request=request,
+	)
 
 
 @router.post(
@@ -378,10 +391,29 @@ async def delete_user(
 )
 async def block_user(
 		user_id: int,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-	return await _set_user_active(session, current_user, user_id, False)
+	target = await UserService.get_user_by_id(session, user_id)
+	was_active = target.is_active if target is not None else True
+	user = await _set_user_active(session, current_user, user_id, False)
+	await record_admin_action(
+		session,
+		actor=current_user,
+		action=AdminAuditAction.USER_BLOCK,
+		target_type="user",
+		target_id=user.id,
+		target_label=user.username,
+		changes={
+			"is_active": {
+				"from": was_active,
+				"to": user.is_active,
+			}
+		},
+		request=request,
+	)
+	return user
 
 
 @router.post(
@@ -392,10 +424,29 @@ async def block_user(
 )
 async def unblock_user(
 		user_id: int,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-	return await _set_user_active(session, current_user, user_id, True)
+	target = await UserService.get_user_by_id(session, user_id)
+	was_active = target.is_active if target is not None else False
+	user = await _set_user_active(session, current_user, user_id, True)
+	await record_admin_action(
+		session,
+		actor=current_user,
+		action=AdminAuditAction.USER_UNBLOCK,
+		target_type="user",
+		target_id=user.id,
+		target_label=user.username,
+		changes={
+			"is_active": {
+				"from": was_active,
+				"to": user.is_active,
+			}
+		},
+		request=request,
+	)
+	return user
 
 
 async def _set_user_active(
@@ -493,6 +544,7 @@ async def get_user_by_id(
 async def update_user_admin(
 		user_id: int,
 		update_data: UserAdminUpdate,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
@@ -513,7 +565,45 @@ async def update_user_admin(
 		)
 
 	update_dict = update_data.model_dump(exclude_unset=True)
-	return await UserService.update_user_admin(session, user_id, update_dict)
+	before = await UserService.get_user_by_id(session, user_id)
+	old_is_admin = before.is_admin if before is not None else None
+	old_is_active = before.is_active if before is not None else None
+
+	user = await UserService.update_user_admin(session, user_id, update_dict)
+
+	effective = {key: value for key, value in update_dict.items() if value is not None}
+	action = AdminAuditAction.USER_UPDATE
+	if "is_admin" in effective and old_is_admin is not None and user.is_admin != old_is_admin:
+		action = (
+			AdminAuditAction.USER_GRANT_ADMIN
+			if user.is_admin
+			else AdminAuditAction.USER_REVOKE_ADMIN
+		)
+	elif "is_active" in effective and old_is_active is not None and user.is_active != old_is_active:
+		action = (
+			AdminAuditAction.USER_UNBLOCK if user.is_active else AdminAuditAction.USER_BLOCK
+		)
+
+	changes: dict = {}
+	if "is_admin" in effective:
+		changes["is_admin"] = {"from": old_is_admin, "to": user.is_admin}
+	if "is_active" in effective:
+		changes["is_active"] = {"from": old_is_active, "to": user.is_active}
+	other_fields = sorted(set(effective) - {"is_admin", "is_active"})
+	if other_fields:
+		changes["fields"] = other_fields
+
+	await record_admin_action(
+		session,
+		actor=current_user,
+		action=action,
+		target_type="user",
+		target_id=user.id,
+		target_label=user.username,
+		changes=changes or None,
+		request=request,
+	)
+	return user
 
 
 @router.post(
