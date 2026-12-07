@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history so `git describe` can resolve the nearest tag.
           fetch-depth: 0
@@ -27,4 +27,11 @@ jobs:
             echo "Release $tag already exists, nothing to do."
             exit 0
           fi
-          gh release create "$tag" --title "GisOrders $tag" --generate-notes
+          notes_file="docs/releases/${tag}.md"
+          if [ -f "$notes_file" ]; then
+            echo "Using curated release notes from $notes_file."
+            gh release create "$tag" --title "GisOrders $tag" --notes-file "$notes_file"
+          else
+            echo "No $notes_file found, generating notes from commits."
+            gh release create "$tag" --title "GisOrders $tag" --generate-notes
+          fi
