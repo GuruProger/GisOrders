@@ -10,6 +10,7 @@ import { ForgotPasswordPage } from '@/pages/forgot-password/ForgotPasswordPage'
 import { ResetPasswordPage } from '@/pages/reset-password/ResetPasswordPage'
 import { VerifyEmailPage } from '@/pages/verify-email/VerifyEmailPage'
 import { AdminDashboardPage } from '@/pages/admin/AdminDashboardPage'
+import { AdminAuditPage } from '@/pages/admin/AdminAuditPage'
 import { AdminOrdersPage } from '@/pages/admin/AdminOrdersPage'
 import { AdminUsersPage } from '@/pages/admin/AdminUsersPage'
 import { MyOrdersPage } from '@/pages/my-orders/MyOrdersPage'
@@ -42,6 +43,7 @@ export const router = createBrowserRouter(
           <Route path="/chats/:id" element={<ChatPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/admin" element={<AdminDashboardPage />} />
+          <Route path="/admin/audit" element={<AdminAuditPage />} />
           <Route path="/admin/orders" element={<AdminOrdersPage />} />
           <Route path="/admin/users" element={<AdminUsersPage />} />
           <Route path="*" element={<NotFoundPage />} />

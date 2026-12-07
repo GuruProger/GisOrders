@@ -6,8 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.v1.chat.models import Chat, Message
 from api.v1.orders.models import Order, OrderProposal, OrderStatus, ProposalStatus
 from api.v1.users.models import User
-from core.time import utcnow
+from core.time import as_utc, utcnow
 
+from .models import AdminAuditLog
 from .schemas import (
 	AdminStatsResponse,
 	ChatStats,
@@ -108,3 +109,50 @@ class AdminService:
 			chats=chats,
 			messages=messages,
 		)
+
+	@staticmethod
+	async def list_audit_log(
+		session: AsyncSession,
+		*,
+		page: int = 1,
+		per_page: int = 20,
+		action: str | None = None,
+		actor_id: int | None = None,
+		target_type: str | None = None,
+		target_id: int | None = None,
+		date_from: datetime | None = None,
+		date_to: datetime | None = None,
+		sort_order: str = "desc",
+	) -> tuple[int, list[AdminAuditLog]]:
+		"""Возвращает (total, entries) журнала с фильтрами и пагинацией."""
+		conditions = []
+		if action is not None:
+			conditions.append(AdminAuditLog.action == action)
+		if actor_id is not None:
+			conditions.append(AdminAuditLog.actor_id == actor_id)
+		if target_type is not None:
+			conditions.append(AdminAuditLog.target_type == target_type)
+		if target_id is not None:
+			conditions.append(AdminAuditLog.target_id == target_id)
+		if date_from is not None:
+			conditions.append(AdminAuditLog.created_at >= as_utc(date_from))
+		if date_to is not None:
+			conditions.append(AdminAuditLog.created_at <= as_utc(date_to))
+
+		count_stmt = select(func.count(AdminAuditLog.id)).where(*conditions)
+		total = int((await session.execute(count_stmt)).scalar_one())
+
+		if sort_order == "asc":
+			order_by = (AdminAuditLog.created_at.asc(), AdminAuditLog.id.asc())
+		else:
+			order_by = (AdminAuditLog.created_at.desc(), AdminAuditLog.id.desc())
+
+		stmt = (
+			select(AdminAuditLog)
+			.where(*conditions)
+			.order_by(*order_by)
+			.offset((page - 1) * per_page)
+			.limit(per_page)
+		)
+		entries = list((await session.execute(stmt)).scalars().all())
+		return total, entries
