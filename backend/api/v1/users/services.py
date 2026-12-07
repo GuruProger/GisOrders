@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -5,8 +6,7 @@ import secrets
 from datetime import timedelta
 from typing import Optional
 
-import pywebpush
-from pywebpush import WebPushException
+from pywebpush import WebPushException, webpush
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -619,11 +619,13 @@ class PushSubscriptionService:
 		return int(result.rowcount or 0)
 
 	@staticmethod
-	def send_push_notification(subscription: PushSubscription, payload: dict) -> bool:
-		"""Отправляет Web Push уведомление.
+	async def send_push_notification(subscription: PushSubscription, payload: dict) -> bool:
+		"""Отправляет Web Push уведомление, не блокируя event loop.
 
-		Не падает, если VAPID ключи не настроены, и не пробрасывает
-		исключения pywebpush — возвращает False в этих случаях.
+		Блокирующий вызов ``pywebpush`` выполняется в отдельном потоке.
+		Если VAPID ключи не настроены, логирует предупреждение и возвращает
+		``False``. Ошибки доставки (``WebPushException``) пробрасываются, чтобы
+		вызывающий код мог удалить недействительную подписку (HTTP 404/410).
 		"""
 		if not settings.vapid_private_key or not settings.vapid_public_key:
 			logger.warning(
@@ -631,25 +633,54 @@ class PushSubscriptionService:
 				payload.get("type"),
 			)
 			return False
-		try:
-			pywebpush(
-				subscription_info={
-					"endpoint": subscription.endpoint,
-					"keys": {
-						"p256dh": subscription.p256dh_key,
-						"auth": subscription.auth_key,
-					},
+		await asyncio.to_thread(
+			webpush,
+			subscription_info={
+				"endpoint": subscription.endpoint,
+				"keys": {
+					"p256dh": subscription.p256dh_key,
+					"auth": subscription.auth_key,
 				},
-				data=json.dumps(payload, ensure_ascii=False),
-				vapid_private_key=settings.vapid_private_key,
-				vapid_public_key=settings.vapid_public_key,
-				vapid_claims={"sub": settings.vapid_subject},
-			)
-			return True
-		except WebPushException as e:
-			logger.warning(
-				"Ошибка отправки push-уведомления на %s: %s",
-				subscription.endpoint,
-				e,
-			)
-			return False
+			},
+			data=json.dumps(payload, ensure_ascii=False),
+			vapid_private_key=settings.vapid_private_key,
+			vapid_public_key=settings.vapid_public_key,
+			vapid_claims={"sub": settings.vapid_subject},
+		)
+		return True
+
+	@staticmethod
+	async def notify_user(session: AsyncSession, user_id: int, payload: dict) -> None:
+		"""Отправляет push-уведомление всем подпискам пользователя.
+
+		Пустой список подписок — no-op. Недействительные подписки
+		(HTTP 404/410 от push-сервиса) удаляются из текущей сессии; коммит
+		остаётся за вызывающим кодом (request-scoped сессия коммитит сама).
+		Прочие ошибки доставки логируются и не пробрасываются.
+		"""
+		subscriptions = await PushSubscriptionService.get_by_user(session, user_id)
+		if not subscriptions:
+			return
+		for subscription in subscriptions:
+			try:
+				await PushSubscriptionService.send_push_notification(subscription, payload)
+			except WebPushException as e:
+				if e.status_code in (404, 410):
+					logger.info(
+						"Удаляю недействительную push-подписку %s (HTTP %s)",
+						subscription.endpoint,
+						e.status_code,
+					)
+					await session.delete(subscription)
+				else:
+					logger.warning(
+						"Ошибка отправки push-уведомления на %s: %s",
+						subscription.endpoint,
+						e,
+					)
+			except Exception:
+				logger.warning(
+					"Не удалось отправить push-уведомление на %s",
+					subscription.endpoint,
+					exc_info=True,
+				)

@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -8,11 +9,16 @@ from core.errors import ForbiddenError, NotFoundError
 from core.security import get_current_active_user
 
 from ..users.models import User
+from ..users.services import PushSubscriptionService
 from ..ws.event_bus import event_bus
 from .schemas import ChatResponse, ChatWithMessagesResponse, MessageCreate, MessageResponse
 from .services import ChatService, MessageService
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/chats", tags=["chats"])
+
+MESSAGE_PUSH_BODY_LIMIT = 120
 
 
 @router.get(
@@ -25,7 +31,7 @@ async def get_my_chats(
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
 	rows = await ChatService.get_user_chats(session, current_user.id)
-	
+
 	result = []
 	for chat, last_message, unread_count in rows:
 		result.append(ChatResponse(
@@ -76,7 +82,7 @@ async def get_chat(
 			resource="chat",
 			resource_id=chat_id,
 		)
-	
+
 	# Проверяем, что пользователь является участником чата
 	if chat.customer_id != current_user.id and chat.executor_id != current_user.id:
 		raise ForbiddenError(
@@ -85,20 +91,20 @@ async def get_chat(
 			resource="chat",
 			resource_id=chat_id,
 		)
-	
+
 	messages = await MessageService.get_chat_messages(session, chat_id, limit, offset)
-	
+
 	unread_count = await MessageService.get_unread_count(
 		session,
 		chat_id,
 		current_user.id,
 	)
-	
+
 	last_message = await MessageService.get_last_message_text(
 		session,
 		chat_id,
 	)
-	
+
 	return ChatWithMessagesResponse(
 		id=chat.id,
 		order_id=chat.order_id,
@@ -147,7 +153,7 @@ async def send_message(
 		is_read=message.is_read,
 		created_at=message.created_at
 	)
-	
+
 	# Фиксируем сообщение до рассылки, чтобы клиенты не увидели событие,
 	# которого ещё нет в БД
 	await session.commit()
@@ -155,8 +161,52 @@ async def send_message(
 		"type": "message.created",
 		"message": response.model_dump(mode="json"),
 	}, chat_id=chat_id)
-	
+
+	await _notify_message_recipient(session, chat_id, message, current_user)
+
 	return response
+
+
+async def _notify_message_recipient(
+		session: AsyncSession,
+		chat_id: int,
+		message,
+		sender: User,
+) -> None:
+	"""Отправляет Web Push второму участнику чата.
+
+	Уведомление шлётся только собеседнику отправителя. Ошибки доставки не
+	должны ломать уже сохранённое сообщение, поэтому они логируются.
+	"""
+	chat = await ChatService.get_chat_by_id(session, chat_id)
+	if chat is None:
+		return
+
+	recipient_id = (
+		chat.executor_id
+		if chat.customer_id == sender.id
+		else chat.customer_id
+	)
+	if recipient_id == sender.id:
+		return
+
+	text = message.text or ""
+	payload = {
+		"type": "message.created",
+		"title": f"Новое сообщение от {sender.username}",
+		"body": text[:MESSAGE_PUSH_BODY_LIMIT],
+		"tag": f"chat-{chat_id}",
+		"data": {"url": f"/chats/{chat_id}"},
+		"chat_id": chat_id,
+		"message_id": message.id,
+	}
+	try:
+		await PushSubscriptionService.notify_user(session, recipient_id, payload)
+	except Exception:
+		logger.warning(
+			"Push уведомление message.created не доставлено",
+			exc_info=True,
+		)
 
 
 @router.post(
@@ -192,12 +242,12 @@ async def close_chat(
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
 	chat = await ChatService.close_chat(session, chat_id, current_user.id)
-	
+
 	last_message = await MessageService.get_last_message_text(
 		session,
 		chat.id,
 	)
-	
+
 	return ChatResponse(
 		id=chat.id,
 		order_id=chat.order_id,
