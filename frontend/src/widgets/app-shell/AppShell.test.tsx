@@ -79,3 +79,36 @@ test('non-admin user does not see admin navigation links', () => {
   expect(screen.queryByRole('link', { name: 'Пользователи' })).not.toBeInTheDocument()
   expect(screen.queryByRole('link', { name: 'Заказы' })).not.toBeInTheDocument()
 })
+
+test('admin mobile bottom nav uses four columns and main reserves two rows', () => {
+  const adminUser: User = { ...user, is_admin: true }
+  useSession.setState({ user: adminUser, status: 'authenticated' })
+
+  render(<AppShell />, { wrapper: TestProviders })
+
+  const nav = screen.getByRole('navigation', { name: 'Основная навигация' })
+  const list = nav.querySelector('ul')
+  expect(list).not.toBeNull()
+  expect(list).toHaveClass('grid-cols-4')
+  expect(list).not.toHaveClass('grid-cols-5')
+
+  expect(screen.getByRole('main')).toHaveClass(
+    'pb-[calc(8rem+env(safe-area-inset-bottom))]',
+  )
+})
+
+test('non-admin mobile bottom nav uses five columns and main reserves one row', () => {
+  useSession.setState({ user, status: 'authenticated' })
+
+  render(<AppShell />, { wrapper: TestProviders })
+
+  const nav = screen.getByRole('navigation', { name: 'Основная навигация' })
+  const list = nav.querySelector('ul')
+  expect(list).not.toBeNull()
+  expect(list).toHaveClass('grid-cols-5')
+  expect(list).not.toHaveClass('grid-cols-4')
+
+  expect(screen.getByRole('main')).toHaveClass(
+    'pb-[calc(4rem+env(safe-area-inset-bottom))]',
+  )
+})
