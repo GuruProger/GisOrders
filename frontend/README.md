@@ -6,7 +6,7 @@ SPA на React 19, Vite и TypeScript. Приложение работает с 
 
 ## Требования
 
-- Node.js 20+ и npm
+- Node.js 20+ и pnpm 12.5.1
 - запущенный бэкенд на `http://127.0.0.1:8000` (подробности — в корневом
   `README.md`)
 - для e2e — браузеры Playwright (ставятся отдельной командой, см. ниже)
@@ -15,14 +15,14 @@ SPA на React 19, Vite и TypeScript. Приложение работает с 
 
 ```bash
 cd frontend
-npm install
+pnpm install --frozen-lockfile
 cp .env.example .env   # при необходимости: VITE_API_BASE_URL, VITE_FEATURE_SEARCH, VITE_WS_URL
 ```
 
 ## Разработка
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
 Приложение откроется на `http://127.0.0.1:5173`. Бэкенд должен быть запущен
@@ -31,22 +31,22 @@ npm run dev
 ## Тесты и проверки
 
 ```bash
-npm test          # unit/component-тесты (Vitest + MSW)
-npm run typecheck # проверка типов (tsc -b)
-npm run build     # production-сборка в dist/
+pnpm test          # unit/component-тесты (Vitest + MSW)
+pnpm typecheck     # проверка типов (tsc -b)
+pnpm build         # production-сборка в dist/
 ```
 
-`npm test` намеренно исключает каталог `e2e/`: сценарии Playwright запускаются
+`pnpm test` намеренно исключает каталог `e2e/`: сценарии Playwright запускаются
 отдельной командой и не должны попадать в jsdom-окружение Vitest.
 
 ## E2E-тесты
 
 ```bash
 # один раз: скачать браузеры
-npx playwright install chromium webkit
-# если системе не хватает библиотек (Linux): npx playwright install-deps
+pnpm exec playwright install chromium webkit
+# если системе не хватает библиотек (Linux): pnpm exec playwright install-deps
 
-npm run e2e
+pnpm e2e
 ```
 
 Конфигурация — `playwright.config.ts`. Сценарии лежат в `e2e/`:
@@ -64,7 +64,7 @@ npm run e2e
 `mobile-safari` (эмуляция iPhone 13 в WebKit). Один worker выбран специально:
 это не превышает лимит попыток входа и дневной лимит откликов на бэкенде.
 
-Playwright сам запускает `npm run dev`, если сервер ещё не работает, и
+Playwright сам запускает `pnpm dev`, если сервер ещё не работает, и
 переиспользует уже запущенный (`reuseExistingServer`). Перед запуском должны
 быть подняты бэкенд и база данных.
 
