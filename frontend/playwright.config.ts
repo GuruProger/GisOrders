@@ -27,7 +27,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'pnpm run dev -- --host 127.0.0.1 --port 5173',
+    command: 'pnpm run dev --host 127.0.0.1 --port 5173',
     url: baseURL,
     reuseExistingServer: true,
     timeout: 120_000,
