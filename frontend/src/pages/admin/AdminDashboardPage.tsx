@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 
 import { fetchAdminStats } from '@/api/admin'
 import { qk } from '@/api/queryKeys'
+import type { AdminStatsOrderDay } from '@/api/types'
 import { useSession } from '@/features/auth/session'
+import { formatDayLabel } from '@/shared/lib/format'
 import { Button } from '@/shared/ui/Button'
 import { Card } from '@/shared/ui/Card'
 
@@ -21,6 +23,55 @@ function StatSection({ title, children }: { title: string; children: ReactNode }
     <Card className="p-4">
       <h2 className="mb-3 text-lg font-semibold text-forest-900">{title}</h2>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{children}</div>
+    </Card>
+  )
+}
+
+/** Lightweight CSS bar chart of orders created per day. */
+function OrderDynamics({ days }: { days: AdminStatsOrderDay[] }) {
+  if (days.length === 0) return null
+
+  const first = days[0]
+  const last = days[days.length - 1]
+  if (!first || !last) return null
+
+  const max = Math.max(1, ...days.map((day) => day.created))
+  const total = days.reduce((sum, day) => sum + day.created, 0)
+
+  return (
+    <Card className="p-4">
+      <div className="mb-3 flex items-baseline justify-between gap-2">
+        <h2 className="text-lg font-semibold text-forest-900">Динамика заказов</h2>
+        <span className="text-xs text-muted">
+          за 14 дней: <span className="tabular-nums">{total}</span>
+        </span>
+      </div>
+      <ul
+        aria-label="Создано заказов по дням за последние 14 дней"
+        className="flex h-28 list-none items-end gap-0.5 p-0 sm:h-32 sm:gap-1"
+      >
+        {days.map((day) => (
+          <li
+            key={day.date}
+            className="flex h-full min-w-0 flex-1 flex-col justify-end"
+            title={`${formatDayLabel(day.date)}: ${day.created}`}
+          >
+            <span className="sr-only">{`${formatDayLabel(day.date)}: ${day.created}`}</span>
+            <div
+              aria-hidden="true"
+              className="w-full rounded-t-sm bg-leaf-500"
+              style={{
+                height: `${Math.round((day.created / max) * 100)}%`,
+                minHeight: day.created > 0 ? 2 : 0,
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex justify-between text-xs text-muted">
+        <span>{formatDayLabel(first.date)}</span>
+        <span>{formatDayLabel(last.date)}</span>
+      </div>
     </Card>
   )
 }
@@ -87,6 +138,8 @@ export function AdminDashboardPage() {
         <StatTile label="Завершённые" value={data.orders.completed} />
         <StatTile label="Закрытые" value={data.orders.closed} />
       </StatSection>
+
+      <OrderDynamics days={data.orders_daily} />
 
       <StatSection title="Отклики">
         <StatTile label="Всего" value={data.proposals.total} />

@@ -1,6 +1,9 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from conftest import auth_headers, make_order, make_proposal, make_user
 
+from api.v1.admin import services as admin_services
 from api.v1.chat.models import Chat, Message
 from api.v1.orders.models import OrderStatus, ProposalStatus
 
@@ -69,6 +72,44 @@ async def test_admin_stats_returns_counts(client, db, customer, executor, curren
 	assert body["proposals"] == {"total": 3, "pending": 1, "accepted": 1, "rejected": 1}
 	assert body["chats"] == {"total": 2, "active": 1, "inactive": 1}
 	assert body["messages"] == {"total": 2, "unread": 1}
+
+
+@pytest.mark.asyncio
+async def test_admin_stats_orders_daily(
+	client, db, customer, current_user_override, monkeypatch
+):
+	"""Дневная серия заказов: 14 UTC-дней, старые→новые, с нулевым заполнением."""
+	fixed = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
+	monkeypatch.setattr(admin_services, "utcnow", lambda: fixed)
+
+	admin = await make_admin(db)
+	current_user_override.switch_to(admin)
+
+	today = fixed.date()
+	# Сегодня (1) и вчера (2, в т.ч. за час до полуночи) - внутри окна
+	await make_order(db, customer_id=customer.id, created_at=fixed)
+	await make_order(db, customer_id=customer.id, created_at=fixed - timedelta(days=1))
+	await make_order(
+		db, customer_id=customer.id, created_at=fixed - timedelta(days=1, hours=1)
+	)
+	# Самый старый день окна (1) и день за его границей (не должен попасть)
+	await make_order(db, customer_id=customer.id, created_at=fixed - timedelta(days=13))
+	await make_order(db, customer_id=customer.id, created_at=fixed - timedelta(days=14))
+
+	resp = await client.get(STATS_API, headers=auth_headers(admin.id))
+	assert resp.status_code == 200, resp.text
+	series = resp.json()["orders_daily"]
+
+	assert len(series) == 14
+	assert series[0]["date"] == (today - timedelta(days=13)).isoformat()
+	assert series[-1]["date"] == today.isoformat()
+
+	by_date = {item["date"]: item["created"] for item in series}
+	assert by_date[today.isoformat()] == 1
+	assert by_date[(today - timedelta(days=1)).isoformat()] == 2
+	assert by_date[(today - timedelta(days=13)).isoformat()] == 1
+	assert by_date[(today - timedelta(days=7)).isoformat()] == 0
+	assert sum(item["created"] for item in series) == 4
 
 
 @pytest.mark.asyncio

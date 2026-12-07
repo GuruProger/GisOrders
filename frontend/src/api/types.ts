@@ -113,10 +113,17 @@ export interface AdminStatsMessages {
   unread: number
 }
 
+export interface AdminStatsOrderDay {
+  /** Calendar day in UTC, `YYYY-MM-DD`. */
+  date: string
+  created: number
+}
+
 /** Aggregate counts rendered by the admin dashboard. */
 export interface AdminStats {
   users: AdminStatsUsers
   orders: AdminStatsOrders
+  orders_daily: AdminStatsOrderDay[]
   proposals: AdminStatsProposals
   chats: AdminStatsChats
   messages: AdminStatsMessages

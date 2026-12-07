@@ -1,3 +1,5 @@
+from datetime import date
+
 from pydantic import BaseModel
 
 
@@ -34,9 +36,15 @@ class MessageStats(BaseModel):
 	unread: int
 
 
+class OrderDailyCount(BaseModel):
+	date: date
+	created: int
+
+
 class AdminStatsResponse(BaseModel):
 	users: UserStats
 	orders: OrderStats
+	orders_daily: list[OrderDailyCount]
 	proposals: ProposalStats
 	chats: ChatStats
 	messages: MessageStats

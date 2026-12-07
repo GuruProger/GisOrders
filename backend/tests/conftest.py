@@ -151,6 +151,7 @@ async def make_order(
     max_price: float | None = 5000.0,
     status: OrderStatus = OrderStatus.OPEN,
     photos: list[str] | None = None,
+    created_at: datetime | None = None,
 ) -> Order:
     order = Order(
         title=title,
@@ -168,6 +169,10 @@ async def make_order(
         customer_id=customer_id,
         photos=photos,
     )
+    # Позволяет создавать заказы с "прошлой" датой для тестов дневной статистики
+    if created_at is not None:
+        order.created_at = created_at
+
     db.add(order)
     await db.flush()
     await db.refresh(order)
