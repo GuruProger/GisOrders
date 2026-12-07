@@ -4,10 +4,10 @@ const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
 
 /**
  * End-to-end suite for the real app and the local backend. The dev server is
- * reused when it is already running (`npm run dev` in another terminal);
+ * reused when it is already running (`pnpm dev` in another terminal);
  * otherwise Playwright starts it once and stops it afterwards.
  *
- * Run `npx playwright install chromium webkit` once before the first run.
+ * Run `pnpm exec playwright install chromium webkit` once before the first run.
  */
 export default defineConfig({
   testDir: './e2e',
@@ -27,7 +27,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 5173',
+    command: 'pnpm run dev -- --host 127.0.0.1 --port 5173',
     url: baseURL,
     reuseExistingServer: true,
     timeout: 120_000,

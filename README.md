@@ -76,8 +76,8 @@ API будет доступен на `http://localhost:8000`, OpenAPI — на `
 
 ```bash
 cd frontend
-npm ci
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
 Приложение откроется на `http://127.0.0.1:5173`. Vite проксирует `/api` и
@@ -202,7 +202,7 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 |---|---|
 | Пользователи | `POST /users/register`, `POST /users/login`, `POST /users/login/json`, `POST /users/refresh`, `POST /users/logout`, `GET/PATCH/DELETE /users/me`, `POST /users/me/password`, `GET /users/{id}`, `GET /users/` (admin: `page`, `per_page`, `search`, `is_active`, `is_admin`; `X-Total-Count`), `PATCH /users/{id}` (admin, включая `is_admin`/`is_active`), `DELETE /users/{id}` (admin), `POST /users/{id}/block`, `POST /users/{id}/unblock` (admin) |
 | Заказы | `POST /orders/`, `GET /orders/my`, `GET /orders/available`, `GET/PATCH/DELETE /orders/{id}`, `POST /orders/{id}/close`, `GET /orders/admin` (admin: `page`, `per_page`, `status`, `customer_id`, `tree_type`, `search`, `sort_by`, `sort_order`; `X-Total-Count`) |
-| Админ-панель | `GET /admin/stats` (admin; счётчики пользователей, заказов, откликов, чатов и сообщений) |
+| Админ-панель | `GET /admin/stats` (admin; счётчики пользователей, заказов, откликов, чатов и сообщений, `orders_daily` — 14 дней по `created_at`) |
 | Отклики | `POST/GET /orders/{id}/proposals`, `GET /orders/proposals/my`, `GET/PATCH/DELETE /orders/proposals/{id}`, `POST /orders/{id}/proposals/{proposal_id}/accept` |
 | Чаты | `GET /chats/my`, `GET /chats/unread/count`, `GET /chats/{id}`, `POST /chats/{id}/messages`, `POST /chats/{id}/read`, `POST /chats/{id}/close` |
 | Загрузки | `POST /uploads/images` (multipart `file`); файлы отдаются с `/media/...` |
@@ -273,12 +273,12 @@ uv run ruff check .
 
 ```bash
 cd frontend
-npm test            # unit/component-тесты (Vitest + MSW)
-npm run typecheck   # tsc -b
-npm run build       # production-сборка
+pnpm test            # unit/component-тесты (Vitest + MSW)
+pnpm typecheck       # tsc -b
+pnpm build           # production-сборка
 
-npx playwright install chromium webkit  # один раз
-npx playwright test                     # e2e: backend :8000 + Vite :5173
+pnpm exec playwright install chromium webkit  # один раз
+pnpm e2e                                      # e2e: backend :8000 + Vite :5173
 ```
 
 E2E-сценарии сами создают тестовые аккаунты через API
