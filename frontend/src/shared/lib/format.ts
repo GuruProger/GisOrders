@@ -1,4 +1,4 @@
-import { addDays, format, isSameDay } from 'date-fns'
+import { addDays, format, isSameDay, parseISO } from 'date-fns'
 import { ru } from 'date-fns/locale'
 
 const NBSP = '\u00A0'
@@ -17,6 +17,11 @@ export function formatMoney(value: number): string {
 /** `2026-10-28T...` → `28 окт` (date-fns ru prints a trailing dot). */
 export function formatShortDate(iso: string): string {
   return format(new Date(iso), 'd MMM', { locale: ru }).replace(/\.$/, '')
+}
+
+/** `2026-12-08` → `8 дек` without a UTC→local day shift. */
+export function formatDayLabel(date: string): string {
+  return format(parseISO(date), 'd MMM', { locale: ru }).replace(/\.$/, '')
 }
 
 /**

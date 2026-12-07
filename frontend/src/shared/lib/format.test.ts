@@ -1,5 +1,6 @@
 import {
   formatChatTime,
+  formatDayLabel,
   formatDeadline,
   formatMoney,
   formatShortDate,
@@ -10,6 +11,10 @@ import { plural } from './plural'
 test('formats money with non-breaking spaces', () => {
   expect(formatMoney(2500)).toBe('2\u00A0500\u00A0₽')
   expect(formatMoney(0)).toBe('0\u00A0₽')
+})
+
+test('formatDayLabel keeps the UTC calendar day', () => {
+  expect(formatDayLabel('2026-12-08')).toBe('8 дек')
 })
 
 test('shortAddress keeps the first comma-separated segments', () => {
