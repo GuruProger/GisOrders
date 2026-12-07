@@ -297,6 +297,17 @@ GitHub Actions (`.github/workflows/ci.yml`) проверяет:
 - `e2e` — Playwright на PostGIS-сервисе с живым бэкендом и Vite;
 - `docker` — сборку production-образов backend и frontend.
 
+## Документация
+
+- [`CHANGELOG.md`](CHANGELOG.md) — история изменений по версиям.
+- [`docs/releases/`](docs/releases/) — подготовленные заметки релизов.
+- [`docs/decisions/README.md`](docs/decisions/README.md) — индекс архитектурных
+  решений, включая отложенную доставку email.
+- [`docs/runbook/README.md`](docs/runbook/README.md) — деплой, backup/restore,
+  обслуживание, мониторинг и инциденты.
+- [`scripts/README.md`](scripts/README.md) — скрипты резервного копирования и
+  восстановления.
+
 ## Обслуживание
 
 ```bash

@@ -204,6 +204,9 @@ frontend/playwright-report/
 frontend/blob-report/
 .playwright-mcp/
 
+# Локальные резервные копии БД и медиа
+backups/
+
 # Local-only helpers and artifacts that must never be committed
 /test.html
 backend/seed_db.py
