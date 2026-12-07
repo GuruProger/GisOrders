@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useCallback, useEffect, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 
 import { Button } from '@/shared/ui/Button'
 import { Card } from '@/shared/ui/Card'
@@ -28,23 +28,6 @@ export function AdminUsersPage() {
   const status = useSession((state) => state.status)
   const toast = useToast()
 
-  if (status === 'loading') {
-    return <Card>Загрузка сессии…</Card>
-  }
-
-  if (!user?.is_admin) {
-    return (
-      <Card>
-        <h2 className="text-xl font-semibold text-forest-900 mb-4">
-          Пользователи админ-панели
-        </h2>
-        <p className="text-muted-strong">
-          Доступ запрещён: страница доступна только администраторам.
-        </p>
-      </Card>
-    )
-  }
-
   const [filters, setFilters] = useState<UserListFilters>({ page: 1, per_page: PAGE_SIZE })
   const [pendingId, setPendingId] = useState<number | null>(null)
   const [confirm, setConfirm] = useState<{
@@ -54,11 +37,23 @@ export function AdminUsersPage() {
     description: string
   } | null>(null)
 
+  const isAdmin = status === 'authenticated' && (user?.is_admin ?? false)
+
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: qk.users.list(filters),
     queryFn: () => fetchUsers(filters),
     staleTime: 60_000,
+    enabled: isAdmin,
+    // Keep the filters and rows mounted while a new page/filter is fetched;
+    // otherwise the search input unmounts on every keystroke.
+    placeholderData: keepPreviousData,
   })
+
+  // The toast host must not be called during render. Report a failed list
+  // request once per error object instead.
+  useEffect(() => {
+    if (error) toast.show('Ошибка загрузки пользователей')
+  }, [error, toast])
 
   const handleBlock = useCallback(async (id: number, currentlyActive: boolean) => {
     setPendingId(id)
@@ -104,13 +99,39 @@ export function AdminUsersPage() {
     }
   }, [refetch, toast])
 
+  if (status === 'loading') {
+    return <Card>Загрузка сессии…</Card>
+  }
+
+  if (!user?.is_admin) {
+    return (
+      <Card>
+        <h2 className="text-xl font-semibold text-forest-900 mb-4">
+          Пользователи админ-панели
+        </h2>
+        <p className="text-muted-strong">
+          Доступ запрещён: страница доступна только администраторам.
+        </p>
+      </Card>
+    )
+  }
+
   if (isLoading) {
     return <Card>Загрузка пользователей…</Card>
   }
 
   if (error) {
-    toast.show('Ошибка загрузки пользователей')
-    return null
+    return (
+      <Card className="p-4">
+        <h2 className="mb-2 text-xl font-semibold text-forest-900">
+          Пользователи админ-панели
+        </h2>
+        <p className="text-muted-strong">Не удалось загрузить пользователей.</p>
+        <Button className="mt-3" variant="secondary" onClick={() => void refetch()}>
+          Повторить
+        </Button>
+      </Card>
+    )
   }
 
   const users = data?.users ?? []
