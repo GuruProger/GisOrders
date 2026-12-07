@@ -32,6 +32,30 @@ def _escape_like(value: str) -> str:
 	return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def _push_payload(
+	*,
+	push_type: str,
+	title: str,
+	body: str,
+	tag: str,
+	url: str,
+	**extra,
+) -> dict:
+	"""Собирает payload в формате, который ожидает ``public/push-sw.js``.
+
+	Сервис-воркер читает ``title``/``body``/``tag`` и ``data.url``; поля
+	``type`` и идентификаторы сохраняются для клиентов, которые их разбирают.
+	"""
+	return {
+		"type": push_type,
+		"title": title,
+		"body": body,
+		"tag": tag,
+		"data": {"url": url},
+		**extra,
+	}
+
+
 class OrderService:
 	@staticmethod
 	async def create_order(session: AsyncSession, order_data: OrderCreate, customer_id: int) -> Order:
@@ -409,7 +433,14 @@ class OrderService:
 			try:
 				await OrderService._push_to_user_subscriptions(
 					session, order.customer_id,
-					{"type": "order.closed", "order_id": order.id},
+					_push_payload(
+						push_type="order.closed",
+						title="Заказ закрыт",
+						body=f"Заказ «{order.title}» закрыт",
+						tag=f"order-{order.id}",
+						url=f"/orders/{order.id}",
+						order_id=order.id,
+					),
 				)
 			except Exception:
 				logger.warning(
@@ -522,7 +553,14 @@ class OrderService:
 			try:
 				await OrderService._push_to_user_subscriptions(
 					session, order.customer_id,
-					{"type": "order.completed_by_executor", "order_id": order.id},
+					_push_payload(
+						push_type="order.completed_by_executor",
+						title="Работа подтверждена",
+						body=f"Исполнитель подтвердил завершение заказа «{order.title}»",
+						tag=f"order-{order.id}",
+						url=f"/orders/{order.id}",
+						order_id=order.id,
+					),
 				)
 			except Exception:
 				logger.warning(
@@ -569,12 +607,11 @@ class OrderService:
 	) -> None:
 		"""Отправляет push-уведомление всем подпискам пользователя.
 
-		Ошибки доставки не пробрасываются — send_push_notification уже
-		ловит исключения и возвращает bool.
+		Делегирует в ``PushSubscriptionService.notify_user``: пустой список
+		подписок — no-op, недействительные подписки удаляются, прочие ошибки
+		доставки логируются и не пробрасываются.
 		"""
-		subscriptions = await PushSubscriptionService.get_by_user(session, user_id)
-		for subscription in subscriptions:
-			await PushSubscriptionService.send_push_notification(subscription, payload)
+		await PushSubscriptionService.notify_user(session, user_id, payload)
 
 	@staticmethod
 	async def accept_proposal(
@@ -660,13 +697,24 @@ class OrderService:
 			await OrderService._push_to_user_subscriptions(
 				session,
 				proposal.executor_id,
-				{"type": "order.assigned", "order_id": order.id},
+				_push_payload(
+					push_type="order.assigned",
+					title="Вас выбрали исполнителем",
+					body=f"Заказ «{order.title}» назначен на вас",
+					tag=f"order-{order.id}",
+					url=f"/orders/{order.id}",
+					order_id=order.id,
+					accepted_proposal_id=order.accepted_proposal_id,
+				),
 			)
 		except Exception:
 			logger.warning(
 				"Push уведомление order.assigned не доставлено",
 				exc_info=True,
 			)
+		# Событие proposal.accepted публикуется для WebSocket-клиентов, но
+		# отдельный push не отправляем: исполнитель уже получил order.assigned,
+		# иначе одно действие порождает два одинаковых уведомления.
 		await event_bus.publish(
 			{
 				"type": "proposal.accepted",
@@ -677,17 +725,6 @@ class OrderService:
 		user_id=proposal.executor_id,
 		order_id=order.id,
 		)
-		try:
-			await OrderService._push_to_user_subscriptions(
-				session,
-				proposal.executor_id,
-				{"type": "proposal.accepted", "proposal_id": proposal.id, "order_id": order.id},
-			)
-		except Exception:
-			logger.warning(
-				"Push уведомление proposal.accepted не доставлено",
-				exc_info=True,
-			)
 
 		await session.execute(
 			update(OrderProposal)
@@ -883,7 +920,15 @@ class OrderProposalService:
 			await OrderService._push_to_user_subscriptions(
 				session,
 				order.customer_id,
-				{"type": "proposal.created", "proposal_id": proposal.id, "order_id": order_id},
+				_push_payload(
+					push_type="proposal.created",
+					title="Новый отклик",
+					body=f"Новый отклик по заказу «{order.title}»",
+					tag=f"proposal-{proposal.id}",
+					url=f"/orders/{order_id}",
+					proposal_id=proposal.id,
+					order_id=order_id,
+				),
 			)
 		except Exception:
 			logger.warning(

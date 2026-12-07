@@ -14,7 +14,6 @@ import { attachSessionCacheReset } from '@/features/auth/session-cache'
 import { useSession } from '@/features/auth/session'
 import { subscribePush, unsubscribePush } from '@/features/auth/api'
 import { VAPID_PUBLIC_KEY } from '@/shared/config/env'
-import { getRefreshToken } from '@/shared/lib/storage'
 
 interface ToastEntry {
   id: number
@@ -189,24 +188,29 @@ export function AppProviders({ children }: { children: ReactNode }) {
   const [queryClient] = useState(createQueryClient)
   const pushSubscription = useSession((state) => state.pushSubscription)
   const setPushSubscription = useSession((state) => state.setPushSubscription)
+  const status = useSession((state) => state.status)
+  const userId = useSession((state) => state.user?.id ?? null)
 
   useEffect(() => {
     const detachSessionCacheReset = attachSessionCacheReset(queryClient)
     void bootstrap()
 
-    // Register SW + push only after a session is established (authenticated or
-    // anonymous). Push subscription is tied to the authenticated user, so skip
-    // when there is no refresh token.
-    let unregisterPush: (() => void) | null = null
-    if (getRefreshToken()) {
-      unregisterPush = registerPush()
-    }
-
     return () => {
       detachSessionCacheReset()
-      unregisterPush?.()
     }
   }, [queryClient])
+
+  // Push is tied to the authenticated user. Keying the effect on `status` and
+  // `userId` registers right after login (without a reload) and tears the
+  // subscription down on logout or when a different account signs in.
+  useEffect(() => {
+    if (status !== 'authenticated') return
+
+    const unregisterPush = registerPush()
+    return () => {
+      unregisterPush?.()
+    }
+  }, [status, userId])
 
   // Sync push subscription state from the session into a local ref so the
   // component tree can react if needed.
