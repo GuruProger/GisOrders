@@ -22,7 +22,7 @@
 ```bash
 docker compose -f docker-compose.prod.yml ps
 docker compose -f docker-compose.prod.yml logs --tail=200 backend
-curl -fsS "http://127.0.0.1:${BACKEND_PORT:-8000}/health"
+curl -fsS "http://127.0.0.1:${FRONTEND_PORT:-8080}/health"
 ```
 
 Перед любыми изменениями на production сделайте backup:

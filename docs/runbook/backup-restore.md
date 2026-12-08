@@ -96,7 +96,7 @@ scripts/restore.sh backups/20261208T120000Z --yes
 
 ```bash
 docker compose -f docker-compose.prod.yml ps
-curl -fsS "http://127.0.0.1:${BACKEND_PORT:-8000}/health"
+curl -fsS "http://127.0.0.1:${FRONTEND_PORT:-8080}/health"
 docker compose -f docker-compose.prod.yml logs --tail=100 backend
 ```
 

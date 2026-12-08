@@ -7,8 +7,9 @@ Redis, FastAPI backend (2 воркера uvicorn), nginx + собранный Re
 
 - Linux-сервер с Docker Engine и Compose plugin (`docker compose version`).
 - Git и доступ к репозиторию.
-- Свободные порты: `BACKEND_PORT` (по умолчанию 8000) и `FRONTEND_PORT`
-  (по умолчанию 8080).
+- Свободный порт `FRONTEND_PORT` (по умолчанию 8080). Backend порт наружу не
+  публикует и доступен только внутри сети `gis-network`; весь трафик идёт
+  через nginx.
 - Достаточно места под тома `postgres_data`, `redis_data`, `media_data` и
   каталог резервных копий.
 
@@ -25,7 +26,8 @@ cp .env.example .env
   (`openssl rand -hex 32`);
 - при необходимости `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
   `VAPID_SUBJECT` для Web Push;
-- `BACKEND_PORT`, `FRONTEND_PORT`, если стандартные порты заняты.
+- `FRONTEND_PORT`, если стандартный порт 8080 занят. `BACKEND_PORT` нужен
+  только dev-compose/локальному запуску: production backend не публикует.
 
 `.env` не коммитится. В production compose `DB_URL` собирается из
 `POSTGRES_*` и указывает на сервис `postgres_db`, поэтому локальный `DB_URL`
@@ -45,7 +47,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ```bash
 docker compose -f docker-compose.prod.yml ps
-curl -fsS "http://127.0.0.1:${BACKEND_PORT:-8000}/health"
+curl -fsS "http://127.0.0.1:${FRONTEND_PORT:-8080}/health"
 curl -fsSI "http://127.0.0.1:${FRONTEND_PORT:-8080}/"
 docker compose -f docker-compose.prod.yml logs --tail=100 backend
 ```
@@ -54,9 +56,12 @@ docker compose -f docker-compose.prod.yml logs --tail=100 backend
 `alembic upgrade head` до старта uvicorn. Если контейнер перезапускается,
 смотрите логи backend — вероятна ошибка миграции или подключения к БД.
 
-Frontend в production раздаётся nginx и проксирует `/api/` и `/media/` на
-backend. Порт backend опубликован отдельно для health-check и отладки; при
-необходимости закройте его файрволом.
+Frontend в production раздаётся nginx и проксирует `/api/`, `/media/` и
+`/health` на backend. Backend не публикует порт: он доступен только внутри
+сети `gis-network`, весь внешний трафик идёт через nginx. nginx перезаписывает
+`X-Forwarded-For` значением `$remote_addr`, а backend доверяет proxy-заголовкам
+только со статического адреса nginx (`172.28.0.10`), поэтому клиент не может
+подделать IP для rate limiting.
 
 ## Обновление версии
 
@@ -73,7 +78,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ```bash
 docker compose -f docker-compose.prod.yml ps
-curl -fsS "http://127.0.0.1:${BACKEND_PORT:-8000}/health"
+curl -fsS "http://127.0.0.1:${FRONTEND_PORT:-8080}/health"
 docker compose -f docker-compose.prod.yml logs --tail=200 backend
 ```
 
