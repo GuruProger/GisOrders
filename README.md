@@ -15,7 +15,7 @@ real-time обновлениями.
 - SQLAlchemy 2.0 (async) + asyncpg
 - PostgreSQL + PostGIS (GeoAlchemy2, Shapely)
 - Alembic, Pydantic v2 + pydantic-settings
-- JWT (python-jose), bcrypt
+- JWT (PyJWT, HS256), bcrypt
 - Redis (rate limiting, WebSocket pub/sub) — опционально
 - pytest + httpx, uv
 
@@ -62,13 +62,16 @@ frontend/
 
 ```bash
 cp .env.example .env          # заполнить POSTGRES_* и JWT_SECRET_KEY
-docker compose up -d --build  # postgres + backend
+docker compose up -d --build  # postgres + backend (dev)
 
 # миграции выполняются автоматически в entrypoint контейнера
 curl http://localhost:8000/health
 ```
 
-API будет доступен на `http://localhost:8000`, OpenAPI — на `/docs`.
+В dev-контуре (`docker-compose.yml`) API доступно на `http://localhost:8000`
+(порт задаётся `BACKEND_PORT`), OpenAPI — на `/docs`. Production-контур
+(`docker-compose.prod.yml`) backend наружу не публикует — см. раздел
+«Production».
 При первом создании тома Postgres скрипт `backend/init-db.sh` создаёт
 тестовую БД `gisorders_test` с расширением PostGIS.
 
@@ -92,19 +95,23 @@ pnpm dev
 ```bash
 cp .env.example .env
 docker compose -f docker-compose.prod.yml up -d --build
-curl http://localhost:8000/health
+curl http://localhost:${FRONTEND_PORT:-8080}/health
 ```
 
 Миграции применяются автоматически при старте контейнера. В production
 включён JSON-формат логов (`LOG_JSON=true`), а `REDIS_URL` задаётся compose-файлом.
 
-В production compose фронтенд раздаётся nginx на `${FRONTEND_PORT:-8080}`
-(внутри контейнера порт 80): nginx отдаёт собранный SPA, проксирует `/api`
-(включая WebSocket) и `/media` на backend и добавляет CSP-заголовки.
-Порт бэкенда `${BACKEND_PORT:-8000}` при этом тоже опубликован напрямую —
-это удобно для health-check и отладки, но такой доступ обходит nginx и его
-CSP. Если прямой доступ снаружи не нужен, закройте порт файрволом или
-уберите его публикацию из compose-файла.
+В production compose наружу публикуется только nginx на
+`${FRONTEND_PORT:-8080}` (внутри контейнера порт 80): nginx отдаёт собранный
+SPA и проксирует `/api` (включая WebSocket), `/media` и `/health` на backend.
+Backend не публикует порт и доступен только внутри сети `gis-network`,
+поэтому прямой доступ к `:8000` снаружи невозможен — весь трафик идёт через
+nginx. nginx перезаписывает `X-Forwarded-For` значением `$remote_addr`
+(а не дописывает клиентский заголовок), после чего backend доверяет
+proxy-заголовкам только со статического адреса nginx (`172.28.0.10`), так
+что подделать IP для rate limiting нельзя. Дополнительно nginx выставляет
+CSP, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` и HSTS
+(последний применяется, когда перед контейнером стоит TLS-прокси).
 
 ### Нормализация пород деревьев
 
@@ -177,8 +184,10 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 |---|---|---|
 | `DB_URL` | DSN для asyncpg (`postgresql+asyncpg://...`) | обязательна |
 | `POSTGRES_*` | параметры контейнера Postgres | — |
-| `BACKEND_PORT` | порт приложения | `8000` |
+| `BACKEND_PORT` | порт backend в dev-compose и локальном запуске; в production backend не публикуется | `8000` |
+| `FRONTEND_PORT` | хост-порт nginx в production | `8080` |
 | `JWT_SECRET_KEY` | ключ подписи JWT (минимум 32 символа) | обязательна |
+| `JWT_ALGORITHM` | алгоритм подписи JWT (разрешён только `HS256`) | `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | время жизни access-токена | `15` |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | время жизни refresh-токена | `30` |
 | `REDIS_URL` | Redis для общих лимитов и WebSocket pub/sub | не задан (in-memory) |
@@ -189,6 +198,8 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 | `LOG_JSON` | писать логи одной JSON-строкой | `false` |
 | `WS_AUTH_TIMEOUT_SECONDS` | ожидание кадра авторизации WebSocket | `10` |
 | `MAX_PROPOSALS_PER_DAY` | лимит откликов за 24 часа | `3` |
+| `PUSH_TIMEOUT_SECONDS` / `PUSH_MAX_SUBSCRIPTIONS_PER_USER` | таймаут Web Push и лимит подписок | `5` / `10` |
+| `PUSH_ALLOWED_HOSTS` | JSON-массив разрешённых хостов push-сервисов | встроенный список |
 | `MEDIA_ROOT` | каталог для загруженных изображений | `backend/media` |
 | `MEDIA_MAX_UPLOAD_SIZE_MB` | максимальный размер загружаемого файла | `5` |
 | `CORS_ORIGINS` | JSON-массив источников | `["*"]` |

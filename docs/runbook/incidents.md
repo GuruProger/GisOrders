@@ -10,7 +10,7 @@
 2. **Проверьте health и контейнеры.**
 
    ```bash
-   curl -i "http://127.0.0.1:${BACKEND_PORT:-8000}/health"
+   curl -i "http://127.0.0.1:${FRONTEND_PORT:-8080}/health"
    docker compose -f docker-compose.prod.yml ps
    docker compose -f docker-compose.prod.yml logs --tail=200 backend
    ```
