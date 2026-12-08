@@ -38,6 +38,30 @@ class Settings(BaseSettings):
 	access_token_expire_minutes: int = 15
 	refresh_token_expire_days: int = 30
 	
+	# Refresh-токен для браузеров хранится в HttpOnly cookie, а не в JS.
+	# Для API-клиентов остаётся возможность получить токен в теле ответа
+	# (заголовок X-Refresh-Token-Delivery: body).
+	refresh_cookie_name: str = Field(
+		default="gisorders_refresh", alias="REFRESH_COOKIE_NAME"
+	)
+	refresh_cookie_path: str = Field(
+		default="/api/v1/users", alias="REFRESH_COOKIE_PATH"
+	)
+	refresh_cookie_domain: str | None = Field(
+		default=None, alias="REFRESH_COOKIE_DOMAIN"
+	)
+	refresh_cookie_samesite: str = Field(
+		default="lax", alias="REFRESH_COOKIE_SAMESITE"
+	)
+	
+	@field_validator("refresh_cookie_samesite")
+	@classmethod
+	def validate_refresh_cookie_samesite(cls, value: str) -> str:
+		normalized = value.strip().lower()
+		if normalized not in {"lax", "strict"}:
+			raise ValueError("REFRESH_COOKIE_SAMESITE может быть только lax или strict")
+		return normalized
+	
 	@field_validator("jwt_secret_key")
 	@classmethod
 	def validate_jwt_secret_key(cls, value: str) -> str:

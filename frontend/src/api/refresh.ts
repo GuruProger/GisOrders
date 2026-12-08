@@ -1,5 +1,4 @@
-import { getRefreshToken, setRefreshToken } from '@/shared/lib/storage'
-import { ApiError, isAuthenticationError, parseError } from './errors'
+import { isAuthenticationError, parseError } from './errors'
 import { setAccessToken } from './token'
 import type { TokenPair } from './types'
 import { apiUrl } from './url'
@@ -35,10 +34,9 @@ function emitSessionExpired(): void {
   }
 }
 
-/** Clears every auth artefact and notifies subscribers that the session is gone. */
+/** Clears the in-memory auth artefact and notifies subscribers. */
 export function expireSession(): void {
   setAccessToken(null)
-  setRefreshToken(null)
   emitSessionExpired()
 }
 
@@ -48,11 +46,13 @@ function getLocks(): LocksLike | null {
   return locks && typeof locks.request === 'function' ? locks : null
 }
 
-async function requestTokenPair(refreshToken: string): Promise<TokenPair> {
+async function requestTokenPair(): Promise<TokenPair> {
+  // The refresh token is an HttpOnly cookie: JS cannot read it, so the browser
+  // attaches it automatically and the request carries no body.
   const response = await fetch(apiUrl(REFRESH_PATH), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    headers: { Accept: 'application/json' },
+    credentials: 'include',
     signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
   })
 
@@ -62,14 +62,8 @@ async function requestTokenPair(refreshToken: string): Promise<TokenPair> {
 }
 
 async function performRefresh(): Promise<TokenPair> {
-  // Re-read the stored token inside the lock: another tab may have rotated it
-  // while we were waiting, and reusing the old value would revoke all sessions.
   const run = async (): Promise<TokenPair> => {
-    const stored = getRefreshToken()
-    if (!stored) throw new ApiError('Сессия истекла', 401)
-
-    const pair = await requestTokenPair(stored)
-    setRefreshToken(pair.refresh_token)
+    const pair = await requestTokenPair()
     setAccessToken(pair.access_token)
     return pair
   }

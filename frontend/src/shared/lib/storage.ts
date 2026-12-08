@@ -1,13 +1,16 @@
 /**
- * Storage keys used by the client. Refresh token lives in localStorage; the
- * access token never does (see `@/api/token`).
+ * Storage keys used by the client. The refresh token lives in an HttpOnly
+ * cookie and must never be written here; only the access token is kept in
+ * memory (see `@/api/token`).
  */
 export const STORAGE_KEYS = {
-  refresh: 'gisorders.refresh',
   mode: 'gisorders.mode',
   point: 'gisorders.point',
   draft: 'gisorders.draft',
 } as const
+
+/** Legacy key that used to hold the refresh token before the cookie migration. */
+const LEGACY_REFRESH_KEY = 'gisorders.refresh'
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS]
 
@@ -77,14 +80,11 @@ export function setJson(key: StorageKey, value: unknown): void {
   setItem(key, JSON.stringify(value))
 }
 
-export function getRefreshToken(): string | null {
-  return getItem(STORAGE_KEYS.refresh)
-}
-
-export function setRefreshToken(token: string | null): void {
-  if (token === null) {
-    removeItem(STORAGE_KEYS.refresh)
-    return
-  }
-  setItem(STORAGE_KEYS.refresh, token)
+/**
+ * Removes the refresh token left in `localStorage` by versions that predate
+ * the HttpOnly cookie migration. Safe to call on every app start.
+ */
+export function clearLegacyRefreshToken(): void {
+  memory.delete(LEGACY_REFRESH_KEY)
+  removeFromLocalStorage(LEGACY_REFRESH_KEY)
 }

@@ -1,6 +1,5 @@
 import { http, HttpResponse } from 'msw'
 import { server } from '@/test/msw'
-import { STORAGE_KEYS } from '@/shared/lib/storage'
 
 const user = {
   id: 1,
@@ -19,9 +18,7 @@ afterEach(() => {
 })
 afterAll(() => server.close())
 
-test('restores the session from the stored refresh token', async () => {
-  localStorage.setItem(STORAGE_KEYS.refresh, 'stored-refresh')
-
+test('restores the session from the HttpOnly cookie', async () => {
   let refreshCalls = 0
   let meCalls = 0
   server.use(
@@ -29,7 +26,6 @@ test('restores the session from the stored refresh token', async () => {
       refreshCalls += 1
       return HttpResponse.json({
         access_token: 'fresh-access',
-        refresh_token: 'rotated-refresh',
         token_type: 'bearer',
         user,
       })
@@ -49,12 +45,27 @@ test('restores the session from the stored refresh token', async () => {
   expect(useSession.getState().status).toBe('authenticated')
   expect(useSession.getState().user).toEqual(user)
   expect(getAccessToken()).toBe('fresh-access')
-  expect(localStorage.getItem(STORAGE_KEYS.refresh)).toBe('rotated-refresh')
 })
 
-test('falls back to anonymous and clears storage when refresh fails', async () => {
-  localStorage.setItem(STORAGE_KEYS.refresh, 'stale-refresh')
+test('drops a legacy localStorage refresh token on bootstrap', async () => {
+  localStorage.setItem('gisorders.refresh', 'legacy-token')
 
+  server.use(
+    http.post('/api/v1/users/refresh', () =>
+      HttpResponse.json(
+        { detail: 'Нет сессии', error_code: 'refresh_token_missing' },
+        { status: 401 },
+      ),
+    ),
+  )
+
+  const { bootstrap } = await import('./session')
+  await bootstrap()
+
+  expect(localStorage.getItem('gisorders.refresh')).toBeNull()
+})
+
+test('falls back to anonymous when refresh is rejected', async () => {
   server.use(
     http.post('/api/v1/users/refresh', () =>
       HttpResponse.json(
@@ -70,13 +81,10 @@ test('falls back to anonymous and clears storage when refresh fails', async () =
 
   expect(useSession.getState().status).toBe('anonymous')
   expect(useSession.getState().user).toBeNull()
-  expect(localStorage.getItem(STORAGE_KEYS.refresh)).toBeNull()
   expect(getAccessToken()).toBeNull()
 })
 
 test('keeps the session recoverable when refresh fails transiently', async () => {
-  localStorage.setItem(STORAGE_KEYS.refresh, 'stored-refresh')
-
   server.use(http.post('/api/v1/users/refresh', () => HttpResponse.error()))
 
   const { bootstrap, useSession } = await import('./session')
@@ -84,17 +92,13 @@ test('keeps the session recoverable when refresh fails transiently', async () =>
 
   expect(useSession.getState().status).toBe('authenticated')
   expect(useSession.getState().user).toBeNull()
-  expect(localStorage.getItem(STORAGE_KEYS.refresh)).toBe('stored-refresh')
 })
 
 test('keeps tokens when /users/me fails with a server error', async () => {
-  localStorage.setItem(STORAGE_KEYS.refresh, 'stored-refresh')
-
   server.use(
     http.post('/api/v1/users/refresh', () =>
       HttpResponse.json({
         access_token: 'fresh-access',
-        refresh_token: 'rotated-refresh',
         token_type: 'bearer',
         user,
       }),
@@ -113,14 +117,25 @@ test('keeps tokens when /users/me fails with a server error', async () => {
 
   expect(useSession.getState().status).toBe('authenticated')
   expect(useSession.getState().user).toBeNull()
-  expect(localStorage.getItem(STORAGE_KEYS.refresh)).toBe('rotated-refresh')
   expect(getAccessToken()).toBe('fresh-access')
 })
 
-test('becomes anonymous without a network call when no refresh token is stored', async () => {
+test('becomes anonymous when the cookie refresh is rejected', async () => {
+  let refreshCalls = 0
+  server.use(
+    http.post('/api/v1/users/refresh', () => {
+      refreshCalls += 1
+      return HttpResponse.json(
+        { detail: 'Нет сессии', error_code: 'refresh_token_missing' },
+        { status: 401 },
+      )
+    }),
+  )
+
   const { bootstrap, useSession } = await import('./session')
   await bootstrap()
 
+  expect(refreshCalls).toBe(1)
   expect(useSession.getState().status).toBe('anonymous')
   expect(useSession.getState().user).toBeNull()
 })

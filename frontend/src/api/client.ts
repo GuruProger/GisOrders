@@ -1,4 +1,3 @@
-import { getRefreshToken } from '@/shared/lib/storage'
 import { parseError } from './errors'
 import { expireSession, refreshSession } from './refresh'
 import { getAccessToken } from './token'
@@ -76,14 +75,10 @@ export async function apiRequest<T>(
 
   if (response.status !== 401 || isAuthPath(path)) return readResponse<T>(response)
 
-  // Without a refresh token there is nothing to renew: the session is over.
-  if (!getRefreshToken()) {
-    expireSession()
-    throw await parseError(response)
-  }
-
-  // `refreshSession` is single-flight and only expires the session when the
-  // server rejects the credentials; transient failures propagate to the caller.
+  // The refresh token lives in an HttpOnly cookie, so the browser decides
+  // whether a renewal is possible. `refreshSession` is single-flight and only
+  // expires the session when the server rejects the credentials; transient
+  // failures propagate to the caller.
   await refreshSession()
 
   const retried = await send(path, init)
