@@ -1,14 +1,36 @@
+import base64
+import os
+
 import pytest
+
+import api.v1.users.services as users_services
+from api.v1.users.models import PushSubscription
+from api.v1.users.services import PushSubscriptionService
+from core.config import settings
 
 SUBSCRIBE_API = "/api/v1/users/push/subscribe"
 SUBSCRIPTIONS_API = "/api/v1/users/push/subscriptions"
 
 PASSWORD = "test1234"
 
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def make_p256dh_key() -> str:
+    # Валидный несжатый P-256 public key: 0x04 + 64 байта координат.
+    return _b64(b"\x04" + os.urandom(64))
+
+
+def make_auth_key() -> str:
+    return _b64(os.urandom(16))
+
+
 SUBSCRIPTION_PAYLOAD = {
     "endpoint": "https://fcm.googleapis.com/fcm/send/test-endpoint-1",
-    "p256dh_key": "BPcd...p256dh",
-    "auth_key": "auth...key",
+    "p256dh_key": make_p256dh_key(),
+    "auth_key": make_auth_key(),
     "user_agent": "Mozilla/5.0",
 }
 
@@ -42,7 +64,7 @@ async def test_subscribe_push_duplicate_updates_keys(
     assert resp1.status_code == 200
     sub_id = resp1.json()["id"]
 
-    updated = {**SUBSCRIPTION_PAYLOAD, "p256dh_key": "new-p256dh-key"}
+    updated = {**SUBSCRIPTION_PAYLOAD, "p256dh_key": make_p256dh_key()}
     resp2 = await client.post(
         SUBSCRIBE_API,
         json=updated,
@@ -208,3 +230,123 @@ async def test_push_integration_on_accept_proposal(
         headers=cust_headers,
     )
     assert accept_resp.status_code == 200, accept_resp.text
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://fcm.googleapis.com/fcm/send/insecure",
+        "https://169.254.169.254/latest/meta-data",
+        "https://fcm.googleapis.com.evil.com/fcm/send/evil",
+        "https://evil.example/x",
+    ],
+)
+@pytest.mark.asyncio
+async def test_subscribe_push_rejects_untrusted_endpoint(
+    client, db, customer, cust_headers, endpoint
+):
+    """Push endpoint должен быть https и входить в allowlist хостов."""
+    resp = await client.post(
+        SUBSCRIBE_API,
+        json={**SUBSCRIPTION_PAYLOAD, "endpoint": endpoint},
+        headers=cust_headers,
+    )
+    assert resp.status_code == 422, resp.text
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("p256dh_key", _b64(b"\x04" + b"\x00" * 63)),
+        ("p256dh_key", "not-base64!"),
+        ("auth_key", _b64(b"\x00" * 15)),
+        ("auth_key", _b64(b"\x00" * 17)),
+    ],
+)
+@pytest.mark.asyncio
+async def test_subscribe_push_rejects_invalid_keys(
+    client, db, customer, cust_headers, field, value
+):
+    """p256dh должен быть 65 байт, auth — 16 байт после base64url-декодирования."""
+    resp = await client.post(
+        SUBSCRIBE_API,
+        json={**SUBSCRIPTION_PAYLOAD, field: value},
+        headers=cust_headers,
+    )
+    assert resp.status_code == 422, resp.text
+
+
+@pytest.mark.asyncio
+async def test_push_subscription_limit_is_enforced(
+    client, db, customer, cust_headers
+):
+    """Не больше push_max_subscriptions_per_user новых endpoint, апдейт работает."""
+    from api.v1.users.routers import push_subscribe_limiter
+
+    limit = settings.push_max_subscriptions_per_user
+    endpoints = [
+        f"https://fcm.googleapis.com/fcm/send/limit-{i}"
+        for i in range(limit)
+    ]
+    push_subscribe_limiter.reset()
+    for endpoint in endpoints:
+        push_subscribe_limiter.reset()
+        resp = await client.post(
+            SUBSCRIBE_API,
+            json={**SUBSCRIPTION_PAYLOAD, "endpoint": endpoint},
+            headers=cust_headers,
+        )
+        assert resp.status_code == 200, resp.text
+
+    push_subscribe_limiter.reset()
+    resp = await client.post(
+        SUBSCRIBE_API,
+        json={
+            **SUBSCRIPTION_PAYLOAD,
+            "endpoint": "https://fcm.googleapis.com/fcm/send/limit-overflow",
+        },
+        headers=cust_headers,
+    )
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error_code"] == "push_subscription_limit"
+
+    # Повторная подписка на уже существующий endpoint не считается новой.
+    push_subscribe_limiter.reset()
+    resp = await client.post(
+        SUBSCRIBE_API,
+        json={**SUBSCRIPTION_PAYLOAD, "endpoint": endpoints[0]},
+        headers=cust_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_send_push_notification_passes_configured_timeout(
+    monkeypatch, db
+):
+    """send_push_notification передаёт webpush таймаут из настроек."""
+    captured: dict = {}
+
+    def fake_webpush(**kwargs):
+        captured.update(kwargs)
+        return None
+
+    monkeypatch.setattr(users_services, "webpush", fake_webpush)
+    monkeypatch.setattr(settings, "vapid_private_key", "test-private-key")
+    monkeypatch.setattr(settings, "vapid_public_key", "test-public-key")
+    monkeypatch.setattr(settings, "push_timeout_seconds", 7.5)
+
+    subscription = PushSubscription(
+        user_id=1,
+        endpoint=SUBSCRIPTION_PAYLOAD["endpoint"],
+        p256dh_key=SUBSCRIPTION_PAYLOAD["p256dh_key"],
+        auth_key=SUBSCRIPTION_PAYLOAD["auth_key"],
+    )
+
+    result = await PushSubscriptionService.send_push_notification(
+        subscription, {"type": "test"}
+    )
+
+    assert result is True
+    assert captured["timeout"] == 7.5
+

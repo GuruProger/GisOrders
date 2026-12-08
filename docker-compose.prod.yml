@@ -36,8 +36,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile.prod
     restart: unless-stopped
-    ports:
-      - "${BACKEND_PORT:-8000}:8000"
+    # Backend is internal-only: no published port, reachable solely via nginx.
     environment:
       DB_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres_db:5432/${POSTGRES_DB}
       REDIS_URL: redis://redis:6379/0
@@ -70,7 +69,9 @@ services:
     depends_on:
       - backend
     networks:
-      - gis-network
+      gis-network:
+        # Static address: backend trusts only this IP for proxy headers.
+        ipv4_address: 172.28.0.10
 
 volumes:
   postgres_data:
@@ -80,3 +81,6 @@ volumes:
 networks:
   gis-network:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
