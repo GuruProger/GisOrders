@@ -190,6 +190,9 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 | `JWT_ALGORITHM` | алгоритм подписи JWT (разрешён только `HS256`) | `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | время жизни access-токена | `15` |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | время жизни refresh-токена | `30` |
+| `REFRESH_COOKIE_NAME` | имя HttpOnly cookie с refresh-токеном | `gisorders_refresh` |
+| `REFRESH_COOKIE_DOMAIN` | домен cookie (нужен, если API и UI на поддоменах) | не задан |
+| `REFRESH_COOKIE_SAMESITE` | `SameSite` для cookie (`lax` или `strict`) | `lax` |
 | `REDIS_URL` | Redis для общих лимитов и WebSocket pub/sub | не задан (in-memory) |
 | `LOGIN_RATE_LIMIT` / `LOGIN_RATE_WINDOW_SECONDS` | попытки входа на IP+email | `10` / `60` |
 | `REGISTER_RATE_LIMIT` / `REGISTER_RATE_WINDOW_SECONDS` | регистрации на IP | `5` / `3600` |
@@ -243,9 +246,9 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 
 Статусы заказа: `open → assigned → closed`, статусы отклика: `pending → accepted | rejected`.
 
-- `POST /users/login*` возвращает `access_token` (15 минут) и `refresh_token` (30 дней). Refresh-токен opaque, в БД хранится только его SHA-256.
-- `POST /users/refresh` ротирует refresh-токен: старый отзывается, выдаётся новый. Повторное использование отозванного токена считается компрометацией и отзывает все сессии пользователя.
-- `POST /users/logout` отзывает refresh-токен текущей сессии.
+- `POST /users/login*` возвращает `access_token` (15 минут) и выставляет refresh-токен (30 дней) в HttpOnly `SameSite` cookie; в теле ответа refresh-токена нет. API-клиенты получают его явно, с заголовком `X-Refresh-Token-Delivery: body`. Refresh-токен opaque, в БД хранится только его SHA-256.
+- `POST /users/refresh` берёт refresh-токен из cookie или тела, ротирует его: старый отзывается, выдаётся новый. Повторное использование отозванного токена считается компрометацией и отзывает все сессии пользователя. Для cookie-запросов при заданном `CORS_ORIGINS` проверяется `Origin`.
+- `POST /users/logout` отзывает refresh-токен текущей сессии (cookie или тело) и всегда очищает cookie.
 - `POST /users/me/password` требует текущий пароль, меняет его и отзывает все refresh-токены. Ранее выданные access-токены живут до 15 минут.
 - Вход и регистрация ограничены по частоте: попытки входа — на IP+email, регистрации — на IP. Ответ `429` содержит `Retry-After`. С `REDIS_URL` счётчики общие для всех воркеров; без Redis используется in-memory fallback.
 
