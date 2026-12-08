@@ -224,7 +224,6 @@ test('password form rejects a new password shorter than eight characters', async
 })
 
 test('a wrong current password stays inline and keeps the session', async () => {
-  localStorage.setItem('gisorders.refresh', 'refresh-1')
   let refreshCalls = 0
   server.use(
     http.post('/api/v1/users/me/password', () =>
@@ -343,12 +342,13 @@ test('a successful deletion clears the session and redirects', async () => {
   expect(useSession.getState().status).toBe('anonymous')
 })
 
-test('logout calls the API with the refresh token and redirects', async () => {
-  localStorage.setItem('gisorders.refresh', 'refresh-1')
-  let payload: Record<string, unknown> | undefined
+test('logout calls the API without a body and redirects', async () => {
+  let body: string | null = null
+  let contentType: string | null = null
   server.use(
     http.post('/api/v1/users/logout', async ({ request }) => {
-      payload = (await request.json()) as Record<string, unknown>
+      body = await request.text()
+      contentType = request.headers.get('Content-Type')
       return new HttpResponse(null, { status: 204 })
     }),
   )
@@ -358,13 +358,14 @@ test('logout calls the API with the refresh token and redirects', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Выйти' }))
 
   expect(await screen.findByText('Страница входа')).toBeInTheDocument()
-  expect(payload).toEqual({ refresh_token: 'refresh-1' })
+  // The HttpOnly cookie is attached by the browser; JS sends no token.
+  expect(body).toBe('')
+  expect(contentType).toBeNull()
   expect(useSession.getState().user).toBeNull()
   expect(localStorage.getItem('gisorders.refresh')).toBeNull()
 })
 
 test('a failing logout still redirects without an unhandled rejection', async () => {
-  localStorage.setItem('gisorders.refresh', 'refresh-1')
   server.use(
     http.post('/api/v1/users/logout', () =>
       HttpResponse.json({ detail: 'Ошибка сервера' }, { status: 500 }),

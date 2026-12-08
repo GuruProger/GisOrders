@@ -13,6 +13,7 @@ async def login(client, email: str, password: str):
 	return await client.post(
 		LOGIN_API,
 		json={"email": email, "password": password},
+		headers={"X-Refresh-Token-Delivery": "body"},
 	)
 
 

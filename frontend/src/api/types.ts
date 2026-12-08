@@ -75,7 +75,8 @@ export interface User {
 
 export interface TokenPair {
   access_token: string
-  refresh_token: string
+  /** Present only for API clients that ask for body delivery explicitly. */
+  refresh_token?: string
   token_type: string
   user: User
 }

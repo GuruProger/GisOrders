@@ -19,13 +19,19 @@ async def login(client, user) -> dict:
 	resp = await client.post(
 		LOGIN_API,
 		json={"email": user.email, "password": PASSWORD},
+		# API-клиент явно просит токен в теле: браузер получает только cookie.
+		headers={"X-Refresh-Token-Delivery": "body"},
 	)
 	assert resp.status_code == 200, resp.text
 	return resp.json()
 
 
 async def refresh(client, token: str):
-	return await client.post(REFRESH_API, json={"refresh_token": token})
+	return await client.post(
+		REFRESH_API,
+		json={"refresh_token": token},
+		headers={"X-Refresh-Token-Delivery": "body"},
+	)
 
 
 async def logout(client, token: str):

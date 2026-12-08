@@ -2,7 +2,6 @@ import { useMutation } from '@tanstack/react-query'
 import { apiRequest } from '@/api/client'
 import { ApiError } from '@/api/errors'
 import type { TokenPair, User } from '@/api/types'
-import { getRefreshToken } from '@/shared/lib/storage'
 import { useSession } from './session'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
@@ -42,16 +41,10 @@ export async function register(payload: RegisterPayload): Promise<TokenPair> {
 }
 
 export async function logout(): Promise<void> {
-  const refreshToken = getRefreshToken()
-
   try {
-    if (refreshToken) {
-      await apiRequest<null>('/users/logout', {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      })
-    }
+    // The refresh token is an HttpOnly cookie, so the browser sends it with
+    // this same-origin request; no token is read from JS or put in the body.
+    await apiRequest<null>('/users/logout', { method: 'POST' })
   } finally {
     // The local session is over even when the server call fails.
     useSession.getState().clear()

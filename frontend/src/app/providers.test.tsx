@@ -3,7 +3,6 @@ import { http, HttpResponse } from 'msw'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { subscribePush, unsubscribePush } from '@/features/auth/api'
 import { useSession } from '@/features/auth/session'
-import { STORAGE_KEYS } from '@/shared/lib/storage'
 import { server } from '@/test/msw'
 import { AppProviders, registerPush } from './providers'
 
@@ -88,13 +87,11 @@ test('registerPush subscribes the browser and posts it to the backend', async ()
 
 test('registers push after login without a reload and unsubscribes on logout', async () => {
   installPushMocks()
-  localStorage.setItem(STORAGE_KEYS.refresh, 'stored-refresh')
 
   server.use(
     http.post('/api/v1/users/refresh', () =>
       HttpResponse.json({
         access_token: 'fresh-access',
-        refresh_token: 'rotated-refresh',
         token_type: 'bearer',
         user,
       }),

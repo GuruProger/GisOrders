@@ -5,7 +5,7 @@ import { onSessionExpired, refreshSession } from '@/api/refresh'
 import { setAccessToken } from '@/api/token'
 import type { TokenPair, User } from '@/api/types'
 import { clearPendingMessages } from '@/features/chat/pending'
-import { getRefreshToken, setRefreshToken } from '@/shared/lib/storage'
+import { clearLegacyRefreshToken } from '@/shared/lib/storage'
 
 export type SessionStatus = 'loading' | 'anonymous' | 'authenticated'
 
@@ -30,7 +30,8 @@ export interface SessionState {
 
 /**
  * Session state shared by the router guards and the auth forms. The access
- * token itself lives in the api module; the refresh token lives in storage.
+ * token itself lives in the api module; the refresh token lives in an
+ * HttpOnly cookie managed by the browser.
  */
 export const useSession = create<SessionState>((set) => ({
   user: null,
@@ -39,7 +40,6 @@ export const useSession = create<SessionState>((set) => ({
 
   setSession: (pair) => {
     setAccessToken(pair.access_token)
-    setRefreshToken(pair.refresh_token)
     set({ user: pair.user, status: 'authenticated' })
   },
 
@@ -53,7 +53,6 @@ export const useSession = create<SessionState>((set) => ({
 
   clear: () => {
     setAccessToken(null)
-    setRefreshToken(null)
     // Another account must never inherit this session's queued chat drafts.
     // `pending.ts` stays free of session imports, so there is no cycle.
     clearPendingMessages()
@@ -64,10 +63,8 @@ export const useSession = create<SessionState>((set) => ({
 let bootstrapPromise: Promise<void> | null = null
 
 async function restoreSession(): Promise<void> {
-  if (!getRefreshToken()) {
-    useSession.getState().clear()
-    return
-  }
+  // Drop tokens left by versions that stored the refresh token in JS.
+  clearLegacyRefreshToken()
 
   try {
     await refreshSession()
@@ -76,12 +73,12 @@ async function restoreSession(): Promise<void> {
   } catch (error) {
     if (isAuthenticationError(error)) {
       // Rejected credentials mean there is nothing to restore. Clearing the
-      // store also drops the storage entry and the in-memory access token.
+      // store also drops the in-memory access token and queued drafts.
       useSession.getState().clear()
       return
     }
 
-    // Offline, timeout or 5xx: keep the refresh token so the session can be
+    // Offline, timeout or 5xx: keep the cookie so the session can be
     // recovered. Treat the user as signed in without profile data so guarded
     // routes render instead of redirecting to /login; the next API call will
     // retry the refresh on its 401 path.

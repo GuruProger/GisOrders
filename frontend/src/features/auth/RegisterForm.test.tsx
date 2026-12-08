@@ -79,5 +79,6 @@ test('registers, logs in automatically and returns the user', async () => {
     phone_number: '+79991234567',
     password: 'Password123',
   })
-  expect(localStorage.getItem('gisorders.refresh')).toBe('r')
+  // The refresh token travels in an HttpOnly cookie, never in JS storage.
+  expect(localStorage.getItem('gisorders.refresh')).toBeNull()
 })

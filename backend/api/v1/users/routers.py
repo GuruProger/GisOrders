@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth import create_access_token, get_password_hash
 from core.config import settings
+from core.cookies import clear_refresh_cookie, read_refresh_cookie, set_refresh_cookie
 from core.database import db_helper
 from core.errors import (
 	AuthenticationError,
@@ -91,21 +92,76 @@ async def register(
 	return await UserService.create_user(session, user_data)
 
 
-def _token_response(user: User, refresh_token: str) -> dict:
+def _token_response(
+	user: User,
+	refresh_token: str,
+	include_refresh_token: bool,
+) -> dict:
 	access_token = create_access_token(
 		data={"user_id": user.id},
 		expires_delta=datetime.timedelta(minutes=settings.access_token_expire_minutes),
 	)
 	
-	return {
+	data = {
 		"access_token": access_token,
-		"refresh_token": refresh_token,
 		"token_type": "bearer",
 		"user": user,
 	}
+	if include_refresh_token:
+		data["refresh_token"] = refresh_token
+	return data
 
 
-async def _create_login_response(session: AsyncSession, email: str, password: str):
+def _wants_refresh_in_body(request: Request) -> bool:
+	"""API-клиенты запрашивают токен в теле явным заголовком.
+
+	Браузерный клиент по умолчанию получает refresh-токен только в HttpOnly
+	cookie, поэтому JS не может его прочитать.
+	"""
+	value = request.headers.get("X-Refresh-Token-Delivery")
+	return value is not None and value.strip().lower() == "body"
+
+
+def _origin_allowed(request: Request) -> bool:
+	"""CSRF-проверка для запросов с cookie.
+
+	Проверяем ``Origin`` только для cookie-источника и только когда задан
+	явный allowlist CORS. Запросы без ``Origin`` (curl, API-клиенты) и
+	режим ``cors_origins == ["*"]`` не блокируются.
+	"""
+	if settings.cors_origins == ["*"]:
+		return True
+	origin = request.headers.get("origin")
+	if origin is None:
+		return True
+	normalized = origin.rstrip("/").lower()
+	allowed = {value.rstrip("/").lower() for value in settings.cors_origins}
+	return normalized in allowed
+
+
+def _resolve_refresh_token(
+	request: Request,
+	data: RefreshRequest | None,
+) -> tuple[str | None, bool]:
+	"""Возвращает (токен, пришёл_ли_из_cookie).
+
+	Тело запроса имеет приоритет ради обратной совместимости API-клиентов,
+	затем используется HttpOnly cookie.
+	"""
+	body_token = data.refresh_token if data is not None else None
+	if body_token:
+		return body_token, False
+	cookie_token = read_refresh_cookie(request)
+	if cookie_token:
+		return cookie_token, True
+	return None, False
+
+
+async def _create_login_response(
+	session: AsyncSession,
+	email: str,
+	password: str,
+) -> tuple[User, str]:
 	user = await UserService.authenticate_user(session, email, password)
 	
 	if not user:
@@ -123,17 +179,19 @@ async def _create_login_response(session: AsyncSession, email: str, password: st
 		)
 	
 	refresh_token = await RefreshTokenService.issue(session, user.id)
-	return _token_response(user, refresh_token)
+	return user, refresh_token
 
 
 @router.post(
 	"/login",
 	response_model=Token,
+	response_model_exclude_unset=True,
 	summary="Вход через форму (OAuth2)",
 	description="Стандартный вход для Swagger и OAuth2 клиентов"
 )
 async def login_form(
 		request: Request,
+		response: Response,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		form_data: OAuth2PasswordRequestForm = Depends(),
 ):
@@ -144,18 +202,28 @@ async def login_form(
 		login_limiter,
 		_rate_limit_key(request, "login", form_data.username),
 	)
-	return await _create_login_response(session, form_data.username, form_data.password)
+	user, refresh_token = await _create_login_response(
+		session, form_data.username, form_data.password
+	)
+	set_refresh_cookie(response, request, refresh_token)
+	return _token_response(
+		user,
+		refresh_token,
+		include_refresh_token=_wants_refresh_in_body(request),
+	)
 
 
 @router.post(
 	"/login/json",
 	response_model=Token,
+	response_model_exclude_unset=True,
 	summary="Вход через JSON",
 	description="Вход для клиентов, отправляющих JSON"
 )
 async def login_json(
 		login_data: LoginRequest,
 		request: Request,
+		response: Response,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 ):
 	"""
@@ -165,34 +233,79 @@ async def login_json(
 		login_limiter,
 		_rate_limit_key(request, "login", str(login_data.email)),
 	)
-	return await _create_login_response(session, str(login_data.email), login_data.password)
+	user, refresh_token = await _create_login_response(
+		session, str(login_data.email), login_data.password
+	)
+	set_refresh_cookie(response, request, refresh_token)
+	return _token_response(
+		user,
+		refresh_token,
+		include_refresh_token=_wants_refresh_in_body(request),
+	)
 
 
 @router.post(
 	"/refresh",
 	response_model=Token,
+	response_model_exclude_unset=True,
 	summary="Обновление access-токена",
-	description="Обменивает refresh-токен на новую пару токенов (ротация)"
+	description=(
+		"Обменивает refresh-токен на новую пару токенов (ротация). "
+		"Токен берётся из тела запроса или из HttpOnly cookie."
+	)
 )
 async def refresh_token(
-		data: RefreshRequest,
+		request: Request,
+		response: Response,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		data: RefreshRequest | None = None,
 ):
-	user, refresh_token = await RefreshTokenService.rotate(session, data.refresh_token)
-	return _token_response(user, refresh_token)
+	raw_token, from_cookie = _resolve_refresh_token(request, data)
+	if raw_token is None:
+		raise AuthenticationError(
+			"Refresh-токен не передан",
+			code="refresh_token_missing",
+		)
+	if from_cookie and not _origin_allowed(request):
+		raise ForbiddenError(
+			"Origin не разрешён",
+			code="origin_not_allowed",
+		)
+	
+	user, new_refresh_token = await RefreshTokenService.rotate(session, raw_token)
+	set_refresh_cookie(response, request, new_refresh_token)
+	return _token_response(
+		user,
+		new_refresh_token,
+		include_refresh_token=_wants_refresh_in_body(request),
+	)
 
 
 @router.post(
 	"/logout",
 	status_code=status.HTTP_204_NO_CONTENT,
 	summary="Выход",
-	description="Отзывает refresh-токен текущей сессии"
+	description=(
+		"Отзывает refresh-токен текущей сессии (из тела или HttpOnly cookie) "
+		"и всегда удаляет cookie."
+	)
 )
 async def logout(
-		data: RefreshRequest,
+		request: Request,
+		response: Response,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		data: RefreshRequest | None = None,
 ):
-	await RefreshTokenService.revoke(session, data.refresh_token)
+	raw_token, from_cookie = _resolve_refresh_token(request, data)
+	if raw_token is not None:
+		if from_cookie and not _origin_allowed(request):
+			raise ForbiddenError(
+				"Origin не разрешён",
+				code="origin_not_allowed",
+			)
+		# Неизвестный или уже отозванный токен игнорируется: выход идемпотентен.
+		await RefreshTokenService.revoke(session, raw_token)
+	clear_refresh_cookie(response)
 
 
 @router.post(
