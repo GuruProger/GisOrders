@@ -59,6 +59,7 @@ class UserUpdate(BaseModel):
 	email: Optional[EmailStr] = None
 	username: Optional[str] = None
 	phone_number: Optional[str] = Field(None, pattern=r'^\+7\d{10}$')
+	current_password: Optional[str] = Field(default=None, min_length=1)
 	
 	@field_validator('phone_number')
 	def validate_phone_format(cls, v: Optional[str]) -> Optional[str]:
@@ -118,6 +119,10 @@ class PasswordChangeRequest(BaseModel):
 	@field_validator('new_password')
 	def password_strength(cls, v: str) -> str:
 		return validate_password_strength(v)
+
+
+class DeleteAccountRequest(BaseModel):
+	current_password: str = Field(..., min_length=1)
 
 
 class UserAdminUpdate(BaseModel):

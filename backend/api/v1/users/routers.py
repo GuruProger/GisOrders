@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.auth import create_access_token, get_password_hash
+from core.auth import create_access_token, get_password_hash, verify_password
 from core.config import settings
 from core.cookies import clear_refresh_cookie, read_refresh_cookie, set_refresh_cookie
 from core.database import db_helper
@@ -22,6 +22,7 @@ from core.security import get_current_active_user
 from ..admin.audit import AdminAuditAction, record_admin_action
 from .models import User
 from .schemas import (
+	DeleteAccountRequest,
 	ForgotPasswordRequest,
 	ForgotPasswordResponse,
 	LoginRequest,
@@ -399,7 +400,10 @@ async def get_current_user_info(
 	"/me",
 	response_model=UserResponse,
 	summary="Обновление данных пользователя",
-	description="Частичное обновление данных текущего пользователя"
+	description=(
+		"Частичное обновление данных текущего пользователя. "
+		"Смена email требует текущий пароль и отзывает все refresh-токены."
+	)
 )
 async def update_current_user(
 		update_data: UserUpdate,
@@ -409,12 +413,34 @@ async def update_current_user(
 	# Преобразуем Pydantic модель в dict, исключая None значения
 	update_dict = update_data.model_dump(exclude_unset=True)
 	
+	# Пароль подтверждения не является полем пользователя
+	current_password = update_dict.pop("current_password", None)
+	
 	# Удаляем поля, которые нельзя обновлять через этот эндпоинт
 	restricted_fields = ['id', 'is_admin', 'hashed_password']
 	for field in restricted_fields:
 		update_dict.pop(field, None)
 	
-	return await UserService.update_user(session, current_user.id, update_dict)
+	email_changed = "email" in update_dict and update_dict["email"] != current_user.email
+	if email_changed:
+		if not current_password:
+			raise AuthenticationError(
+				"Для смены email требуется текущий пароль",
+				code="password_required",
+			)
+		if not verify_password(current_password, str(current_user.hashed_password)):
+			raise AuthenticationError(
+				"Неверный пароль",
+				code="invalid_password",
+			)
+	
+	user = await UserService.update_user(session, current_user.id, update_dict)
+	
+	if email_changed:
+		# Смена email — чувствительное действие: завершаем все прочие сессии.
+		await RefreshTokenService.revoke_all_for_user(session, user.id)
+	
+	return user
 
 
 @router.post(
@@ -443,12 +469,18 @@ async def change_password(
 	"/me",
 	status_code=status.HTTP_204_NO_CONTENT,
 	summary="Удаление текущего пользователя",
-	description="Удаление собственного аккаунта"
+	description="Удаление собственного аккаунта. Требуется текущий пароль в теле запроса."
 )
 async def delete_current_user(
+		data: DeleteAccountRequest,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	if not verify_password(data.current_password, str(current_user.hashed_password)):
+		raise AuthenticationError(
+			"Неверный пароль",
+			code="invalid_password",
+		)
 	await UserService.delete_user(session, current_user.id)
 
 

@@ -63,7 +63,14 @@ export async function changePassword(input: PasswordChangeInput): Promise<void> 
   })
 }
 
-/** `DELETE /users/me` — hard delete with the backend's cascade. */
-export async function deleteAccount(): Promise<void> {
-  await apiRequest<null>('/users/me', { method: 'DELETE' })
+/**
+ * `DELETE /users/me` — hard delete with the backend's cascade. The backend
+ * requires the current password in the body to confirm the action.
+ */
+export async function deleteAccount(currentPassword: string): Promise<void> {
+  await apiRequest<null>('/users/me', {
+    method: 'DELETE',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ current_password: currentPassword }),
+  })
 }

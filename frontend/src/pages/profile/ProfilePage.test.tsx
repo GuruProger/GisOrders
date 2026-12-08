@@ -303,11 +303,12 @@ test('a successful password change clears the session and redirects', async () =
   expect(useSession.getState().status).toBe('anonymous')
 })
 
-test('delete account requires typing the confirmation word', async () => {
+test('delete account requires the confirmation word and a password', async () => {
   renderProfile()
 
   await userEvent.click(screen.getByRole('button', { name: 'Удалить аккаунт' }))
 
+  const dialog = screen.getByRole('dialog')
   const confirm = screen.getByRole('button', { name: 'Удалить навсегда' })
   expect(confirm).toBeDisabled()
 
@@ -317,14 +318,24 @@ test('delete account requires typing the confirmation word', async () => {
 
   await userEvent.clear(input)
   await userEvent.type(input, '  УДАЛИТЬ  ')
+  // The confirmation word alone is not enough: the password is required too.
+  expect(confirm).toBeDisabled()
+
+  const password = within(dialog).getByLabelText('Текущий пароль')
+  await userEvent.type(password, 'test1234')
   expect(confirm).toBeEnabled()
+
+  await userEvent.clear(password)
+  expect(confirm).toBeDisabled()
 })
 
-test('a successful deletion clears the session and redirects', async () => {
+test('a successful deletion sends the password, clears the session and redirects', async () => {
   let deletes = 0
+  let payload: Record<string, unknown> | undefined
   server.use(
-    http.delete('/api/v1/users/me', () => {
+    http.delete('/api/v1/users/me', async ({ request }) => {
       deletes += 1
+      payload = (await request.json()) as Record<string, unknown>
       return new HttpResponse(null, { status: 204 })
     }),
   )
@@ -332,9 +343,12 @@ test('a successful deletion clears the session and redirects', async () => {
   renderProfile()
 
   await userEvent.click(screen.getByRole('button', { name: 'Удалить аккаунт' }))
+  const dialog = screen.getByRole('dialog')
   await userEvent.type(screen.getByLabelText('Введите «удалить»'), 'удалить')
+  await userEvent.type(within(dialog).getByLabelText('Текущий пароль'), 'test1234')
   await userEvent.click(screen.getByRole('button', { name: 'Удалить навсегда' }))
 
+  await waitFor(() => expect(payload).toEqual({ current_password: 'test1234' }))
   expect(await screen.findByText('Страница входа')).toBeInTheDocument()
   expect(screen.getByText('Аккаунт удалён')).toBeInTheDocument()
   expect(deletes).toBe(1)
