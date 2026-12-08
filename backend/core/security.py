@@ -1,9 +1,9 @@
 from typing import Annotated, Optional
 
+import jwt
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
-from jose import jwt
-from jose.exceptions import ExpiredSignatureError, JWTError
+from jwt import ExpiredSignatureError, InvalidTokenError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1.users.models import User
@@ -31,7 +31,7 @@ async def get_user_from_token(session: AsyncSession, token: str) -> User:
 			"Токен истек",
 			code="token_expired",
 		)
-	except JWTError:
+	except InvalidTokenError:
 		raise AuthenticationError(
 			"Недействительный токен",
 			code="token_invalid",
