@@ -9,5 +9,6 @@ RUN pnpm build
 FROM nginx:1.27-alpine
 COPY nginx-map.conf /etc/nginx/conf.d/00-proxy-maps.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

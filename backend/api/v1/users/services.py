@@ -7,13 +7,19 @@ from datetime import timedelta
 from typing import Optional
 
 from pywebpush import WebPushException, webpush
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth import get_password_hash, verify_password
 from core.config import settings
-from core.errors import AuthenticationError, ConflictError, ForbiddenError, NotFoundError
+from core.errors import (
+	AuthenticationError,
+	BusinessRuleError,
+	ConflictError,
+	ForbiddenError,
+	NotFoundError,
+)
 from core.time import utcnow
 
 from .models import PushSubscription, RefreshToken, User
@@ -147,6 +153,11 @@ class UserService:
 					resource="user",
 					resource_id=user_id,
 				)
+			# Новый email ещё не подтверждён: сбрасываем флаг и старый токен.
+			if update_data['email'] is not None:
+				user.is_verified = False
+				user.email_verification_token = None
+				user.email_verification_expires = None
 		
 		# Проверяем уникальность номера телефона, если он обновляется
 		if 'phone_number' in update_data and update_data['phone_number'] != user.phone_number:
@@ -362,9 +373,9 @@ class UserService:
 
 	@staticmethod
 	async def create_password_reset_token(session: AsyncSession, user: User) -> str:
-		"""Генерирует opaque-токен сброса пароля и сохраняет его в пользователе."""
+		"""Генерирует opaque-токен сброса пароля и сохраняет его хеш в пользователе."""
 		token = secrets.token_urlsafe(32)
-		user.password_reset_token = token
+		user.password_reset_token = hashlib.sha256(token.encode("utf-8")).hexdigest()
 		user.password_reset_expires = utcnow() + timedelta(hours=1)
 		await session.flush()
 		return token
@@ -372,7 +383,8 @@ class UserService:
 	@staticmethod
 	async def verify_password_reset_token(session: AsyncSession, token: str) -> User | None:
 		"""Возвращает пользователя, если токен сброса пароля существует и не истёк."""
-		stmt = select(User).where(User.password_reset_token == token)
+		token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+		stmt = select(User).where(User.password_reset_token == token_hash)
 		result = await session.execute(stmt)
 		user = result.scalar_one_or_none()
 		if user is None or user.password_reset_expires is None or user.password_reset_expires <= utcnow():
@@ -388,9 +400,9 @@ class UserService:
 
 	@staticmethod
 	async def create_email_verification_token(session: AsyncSession, user: User) -> str:
-		"""Генерирует opaque-токен подтверждения email и сохраняет его в пользователе."""
+		"""Генерирует opaque-токен подтверждения email и сохраняет его хеш в пользователе."""
 		token = secrets.token_urlsafe(32)
-		user.email_verification_token = token
+		user.email_verification_token = hashlib.sha256(token.encode("utf-8")).hexdigest()
 		user.email_verification_expires = utcnow() + timedelta(hours=24)
 		await session.flush()
 		return token
@@ -398,7 +410,8 @@ class UserService:
 	@staticmethod
 	async def verify_email_verification_token(session: AsyncSession, token: str) -> User | None:
 		"""Возвращает пользователя, если токен подтверждения email существует и не истёк."""
-		stmt = select(User).where(User.email_verification_token == token)
+		token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+		stmt = select(User).where(User.email_verification_token == token_hash)
 		result = await session.execute(stmt)
 		user = result.scalar_one_or_none()
 		if user is None or user.email_verification_expires is None or user.email_verification_expires <= utcnow():
@@ -548,13 +561,13 @@ class RefreshTokenService:
 
 	@staticmethod
 	def send_password_reset_email(email: str, token: str) -> None:
-		"""Заглушка вместо SMTP: пишет токен сброса пароля в лог (dev режим)."""
-		logger.info("Password reset token for %s: %s", email, token)
+		"""Заглушка вместо SMTP: фиксирует запрос сброса пароля без самого токена."""
+		logger.info("Password reset requested for %s", email)
 
 	@staticmethod
 	def send_email_verification(email: str, token: str) -> None:
-		"""Заглушка вместо SMTP: пишет токен подтверждения email в лог (dev режим)."""
-		logger.info("Email verification token for %s: %s", email, token)
+		"""Заглушка вместо SMTP: фиксирует запрос подтверждения email без токена."""
+		logger.info("Email verification requested for %s", email)
 
 
 class PushSubscriptionService:
@@ -581,6 +594,16 @@ class PushSubscriptionService:
 			subscription.auth_key = auth_key
 			subscription.user_agent = user_agent
 		else:
+			count_stmt = select(func.count()).select_from(PushSubscription).where(
+				PushSubscription.user_id == user_id
+			)
+			subscription_count = (await session.execute(count_stmt)).scalar_one()
+			if subscription_count >= settings.push_max_subscriptions_per_user:
+				raise BusinessRuleError(
+					"Достигнут лимит push-подписок для пользователя",
+					code="push_subscription_limit",
+					resource="push_subscription",
+				)
 			subscription = PushSubscription(
 				user_id=user_id,
 				endpoint=endpoint,
@@ -646,6 +669,7 @@ class PushSubscriptionService:
 			vapid_private_key=settings.vapid_private_key,
 			vapid_public_key=settings.vapid_public_key,
 			vapid_claims={"sub": settings.vapid_subject},
+			timeout=settings.push_timeout_seconds,
 		)
 		return True
 

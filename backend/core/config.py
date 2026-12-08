@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 	
 	# JWT
 	jwt_secret_key: str = Field(alias="JWT_SECRET_KEY")
-	jwt_algorithm: str = "HS256"
+	jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
 	access_token_expire_minutes: int = 15
 	refresh_token_expire_days: int = 30
 	
@@ -47,6 +47,13 @@ class Settings(BaseSettings):
 			)
 		if value.strip().lower() in INSECURE_JWT_SECRETS:
 			raise ValueError("JWT_SECRET_KEY содержит небезопасное значение")
+		return value
+	
+	@field_validator("jwt_algorithm")
+	@classmethod
+	def validate_jwt_algorithm(cls, value: str) -> str:
+		if value != "HS256":
+			raise ValueError("JWT_ALGORITHM может быть только HS256")
 		return value
 	
 	# Загрузки
@@ -86,6 +93,38 @@ class Settings(BaseSettings):
 	vapid_public_key: str | None = Field(default=None, alias="VAPID_PUBLIC_KEY")
 	vapid_private_key: str | None = Field(default=None, alias="VAPID_PRIVATE_KEY")
 	vapid_subject: str = Field(default="mailto:admin@gisorders.local", alias="VAPID_SUBJECT")
+	
+	# Web Push: таймаут доставки и лимит подписок на пользователя.
+	push_timeout_seconds: float = Field(default=5.0, alias="PUSH_TIMEOUT_SECONDS")
+	push_max_subscriptions_per_user: int = Field(
+		default=10, alias="PUSH_MAX_SUBSCRIPTIONS_PER_USER"
+	)
+	# Разрешённые хосты push-сервисов. Запись "*." соответствует только
+	# поддоменам, обычная запись — точному хосту и его поддоменам.
+	push_allowed_hosts: list[str] = Field(
+		default_factory=lambda: [
+			"fcm.googleapis.com",
+			"updates.push.services.mozilla.com",
+			"*.push.apple.com",
+			"web.push.apple.com",
+			"*.notify.windows.com",
+		],
+		alias="PUSH_ALLOWED_HOSTS",
+	)
+	
+	@field_validator("push_timeout_seconds")
+	@classmethod
+	def validate_push_timeout(cls, value: float) -> float:
+		if value <= 0 or value > 30:
+			raise ValueError("PUSH_TIMEOUT_SECONDS должен быть больше 0 и не больше 30")
+		return value
+	
+	@field_validator("push_max_subscriptions_per_user")
+	@classmethod
+	def validate_push_max_subscriptions(cls, value: int) -> int:
+		if value <= 0:
+			raise ValueError("PUSH_MAX_SUBSCRIPTIONS_PER_USER должен быть больше 0")
+		return value
 	
 	@model_validator(mode="after")
 	def validate_vapid_keys(self) -> "Settings":

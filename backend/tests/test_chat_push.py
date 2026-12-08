@@ -7,7 +7,9 @@
   а недействительные подписки удаляются.
 """
 
+import base64
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -23,15 +25,19 @@ SUBSCRIBE_API = "/api/v1/users/push/subscribe"
 SEND_MESSAGE_API = "/api/v1/chats/{chat_id}/messages"
 CLOSE_ORDER_API = "/api/v1/orders/{order_id}/close"
 
-CUSTOMER_ENDPOINT = "https://push.example/customer"
-EXECUTOR_ENDPOINT = "https://push.example/executor"
+CUSTOMER_ENDPOINT = "https://fcm.googleapis.com/fcm/send/chat-customer"
+EXECUTOR_ENDPOINT = "https://fcm.googleapis.com/fcm/send/chat-executor"
+
+
+def _b64(raw: bytes) -> str:
+	return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
 def subscription_payload(endpoint: str) -> dict:
 	return {
 		"endpoint": endpoint,
-		"p256dh_key": "p256dh-key",
-		"auth_key": "auth-key",
+		"p256dh_key": _b64(b"\x04" + os.urandom(64)),
+		"auth_key": _b64(os.urandom(16)),
 		"user_agent": "pytest",
 	}
 
@@ -143,8 +149,8 @@ async def test_notify_user_uses_to_thread_and_webpush(db, customer, monkeypatch)
 	subscription = PushSubscription(
 		user_id=customer.id,
 		endpoint=CUSTOMER_ENDPOINT,
-		p256dh_key="p256dh-key",
-		auth_key="auth-key",
+		p256dh_key=_b64(b"\x04" + os.urandom(64)),
+		auth_key=_b64(os.urandom(16)),
 	)
 	db.add(subscription)
 	await db.flush()
@@ -199,8 +205,8 @@ async def test_notify_user_removes_gone_subscription(db, customer, monkeypatch):
 	subscription = PushSubscription(
 		user_id=customer.id,
 		endpoint=CUSTOMER_ENDPOINT,
-		p256dh_key="p256dh-key",
-		auth_key="auth-key",
+		p256dh_key=_b64(b"\x04" + os.urandom(64)),
+		auth_key=_b64(os.urandom(16)),
 	)
 	db.add(subscription)
 	await db.flush()
