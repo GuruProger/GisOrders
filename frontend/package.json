@@ -38,7 +38,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",
-    "jsdom": "^26",
+    "jsdom": "^31",
     "msw": "^2",
     "tailwindcss": "^4",
     "typescript": "^5",
