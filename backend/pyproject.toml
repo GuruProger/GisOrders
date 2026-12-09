@@ -27,7 +27,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "factory-boy>=3.3.3",
-    "fakeredis[lua]>=2.30",
+    "fakeredis[lua]>=2.41.0",
     "httpx>=0.28.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
