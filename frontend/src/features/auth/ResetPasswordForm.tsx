@@ -1,4 +1,4 @@
-import { useNavigate, useSearchParams } from 'react-router'
+import { useNavigate } from 'react-router'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@/shared/lib/zodResolver'
@@ -34,8 +34,7 @@ export interface ResetPasswordFormProps {
 
 export function ResetPasswordForm({ token: tokenProp }: ResetPasswordFormProps) {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
-  const token = tokenProp ?? searchParams.get('token') ?? ''
+  const token = tokenProp ?? ''
 
   const resetPasswordMutation = useResetPassword()
   const {
