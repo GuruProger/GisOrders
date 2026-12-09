@@ -16,6 +16,13 @@
 
 ### Изменено
 
+- Интерактивная документация API (`/docs`, `/redoc`, `/openapi.json`) при
+  `APP_ENV=production` не регистрируется; локально и в dev она остаётся.
+- Nginx ограничивает пять одновременных WebSocket-соединений с одного IP, а
+  access-логи в санитизированном формате пишет в stdout (`docker logs`).
+- Production-контейнеры запускаются с read-only root и
+  `no-new-privileges`; backend — без Linux capabilities, nginx — с tmpfs для
+  cache/run/log.
 - В production запрещён wildcard CORS: при `APP_ENV=production` backend не
   стартует без явного непустого `CORS_ORIGINS`.
 - Ссылки сброса пароля и подтверждения email используют фрагмент

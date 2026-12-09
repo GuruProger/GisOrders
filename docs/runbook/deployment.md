@@ -93,6 +93,12 @@ docker compose -f docker-compose.prod.yml logs --tail=200 backend
 перезатягиваются при каждой сборке. CI дополнительно сканирует образы Trivy
 (CRITICAL/HIGH) и проверяет зависимости через `pip-audit`/`pnpm audit`.
 
+В production интерактивная документация API не регистрируется: `/docs`,
+`/redoc` и `/openapi.json` возвращают 404 (Swagger доступен только при
+локальном запуске). Backend работает с read-only root — писать можно в `/tmp`
+и в том `/app/media`; nginx держит cache/run/log в tmpfs и пишет access-логи в
+stdout, поэтому они видны в `docker compose logs frontend`.
+
 ## Откат
 
 Откат приложения:
