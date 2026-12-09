@@ -1,9 +1,17 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+	BaseModel,
+	ConfigDict,
+	Field,
+	field_serializer,
+	field_validator,
+	model_validator,
+)
 
 from core.config import settings
+from core.media import canonical_media_url, sign_media_url
 from core.time import as_utc, utcnow
 
 from .models import OrderStatus, ProposalStatus
@@ -27,7 +35,8 @@ class OrderBase(BaseModel):
 	def validate_photos_count(cls, v):
 		if v is not None and len(v) > settings.max_photos_per_order:
 			raise ValueError(f'Не более {settings.max_photos_per_order} фотографий')
-		return v
+		# Клиент может прислать подписанный URL — в БД храним только путь.
+		return [canonical_media_url(url) for url in v] if v is not None else v
 
 	@field_validator('tree_type')
 	def normalize_tree_type_value(cls, v: str) -> str:
@@ -73,7 +82,8 @@ class OrderUpdate(BaseModel):
 	def validate_photos_count(cls, v):
 		if v is not None and len(v) > settings.max_photos_per_order:
 			raise ValueError(f'Не более {settings.max_photos_per_order} фотографий')
-		return v
+		# Подписанные клиентом URL приводим обратно к каноническому пути.
+		return [canonical_media_url(url) for url in v] if v is not None else v
 
 	@model_validator(mode="after")
 	def validate_coordinates_pair(self):
@@ -129,6 +139,13 @@ class OrderResponse(BaseModel):
 	proposals_count: int = 0
 	
 	model_config = ConfigDict(from_attributes=True)
+
+	@field_serializer("photos")
+	def serialize_photos(self, photos: Optional[List[str]]) -> Optional[List[str]]:
+		# Канонический URL из БД превращается в подписанную ссылку для клиента.
+		if photos is None:
+			return None
+		return [sign_media_url(url) for url in photos]
 
 
 class OrderListResponse(BaseModel):

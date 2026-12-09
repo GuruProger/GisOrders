@@ -1,6 +1,11 @@
-import pytest
+from urllib.parse import parse_qs, urlsplit
 
+import pytest
+from sqlalchemy import select
+
+from api.v1.orders.models import Order
 from core.config import settings
+from core.media import sign_media_url, verify_media_signature
 
 ORDERS_API = "/api/v1/orders/"
 ORDER_API = "/api/v1/orders/{order_id}"
@@ -27,9 +32,26 @@ def photo_urls(count: int) -> list[str]:
 	return [f"{settings.media_url}/images/photo-{index}.webp" for index in range(count)]
 
 
+def assert_signed_photos(photos: list[str]) -> list[str]:
+	"""Проверяет подпись каждого фото и возвращает канонические пути."""
+	canonical: list[str] = []
+	for signed in photos:
+		parts = urlsplit(signed)
+		query = parse_qs(parts.query)
+		assert set(query) == {"exp", "sig"}, signed
+		assert len(query["exp"]) == 1 and len(query["sig"]) == 1, signed
+		assert verify_media_signature(
+			parts.path,
+			query["exp"][0],
+			query["sig"][0],
+		), signed
+		canonical.append(parts.path)
+	return canonical
+
+
 @pytest.mark.asyncio
 async def test_create_order_accepts_photo_limit(
-		client, customer, cust_headers, current_user_override
+		client, db, customer, cust_headers, current_user_override
 ):
 	current_user_override.switch_to(customer)
 	photos = photo_urls(settings.max_photos_per_order)
@@ -41,7 +63,14 @@ async def test_create_order_accepts_photo_limit(
 	)
 
 	assert resp.status_code == 200, resp.text
-	assert resp.json()["photos"] == photos
+	body = resp.json()
+	assert body["photos"] != photos
+	assert assert_signed_photos(body["photos"]) == photos
+
+	stored = (
+		await db.execute(select(Order).where(Order.id == body["id"]))
+	).scalar_one()
+	assert stored.photos == photos
 
 
 @pytest.mark.asyncio
@@ -62,19 +91,26 @@ async def test_create_order_rejects_too_many_photos(
 
 @pytest.mark.asyncio
 async def test_update_order_accepts_photo_limit(
-		client, order, customer, cust_headers, current_user_override
+		client, db, order, customer, cust_headers, current_user_override
 ):
 	current_user_override.switch_to(customer)
 	photos = photo_urls(settings.max_photos_per_order)
+	# Клиент присылает уже подписанные ссылки; в БД должен лечь путь без query.
+	signed_photos = [sign_media_url(url) for url in photos]
 
 	resp = await client.patch(
 		ORDER_API.format(order_id=order.id),
-		json={"photos": photos},
+		json={"photos": signed_photos},
 		headers=cust_headers,
 	)
 
 	assert resp.status_code == 200, resp.text
-	assert resp.json()["photos"] == photos
+	body = resp.json()
+	assert body["photos"] != photos
+	assert assert_signed_photos(body["photos"]) == photos
+
+	await db.refresh(order)
+	assert order.photos == photos
 
 
 @pytest.mark.asyncio

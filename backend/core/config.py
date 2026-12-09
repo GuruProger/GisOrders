@@ -89,7 +89,12 @@ class Settings(BaseSettings):
 	upload_rate_limit: int = 20
 	upload_rate_window_seconds: int = 3600
 	max_upload_bytes_per_user: int = 500 * 1024 * 1024
-	
+	# Ссылки на /media подписываются HMAC и истекают: каталог не публичен.
+	media_url_ttl_seconds: int = Field(default=86400, alias="MEDIA_URL_TTL_SECONDS")
+	# Если ключ не задан, используется JWT_SECRET_KEY. Ротация ключа
+	# инвалидирует уже выданные ссылки до следующей подписи через API.
+	media_signing_key: str = Field(default="", alias="MEDIA_SIGNING_KEY")
+
 	@field_validator("media_url")
 	@classmethod
 	def validate_media_url(cls, value: str) -> str:
@@ -98,6 +103,17 @@ class Settings(BaseSettings):
 			raise ValueError("MEDIA_URL не может быть корнем сайта")
 		return normalized
 	
+	@field_validator("media_url_ttl_seconds")
+	@classmethod
+	def validate_media_url_ttl(cls, value: int) -> int:
+		if value < 60:
+			raise ValueError("MEDIA_URL_TTL_SECONDS должен быть не меньше 60")
+		return value
+
+	@property
+	def media_signing_secret(self) -> str:
+		return self.media_signing_key or self.jwt_secret_key
+
 	# Бизнес-логика
 	max_proposals_per_day: int = 3
 	max_photos_per_order: int = 5
