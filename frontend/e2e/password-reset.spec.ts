@@ -5,9 +5,9 @@ import { CUSTOMER_EMAIL, apiLogin, seedStorage } from './helpers'
  * Scenario 5: the customer requests a password reset through the UI.
  *
  * The customer opens «Восстановление пароля» (from the login page's «Восстановить»
- * link), enters a registered email and submits. In dev mode the backend writes
- * the reset token to the log instead of sending email, so the UI-level
- * assertion is that the instruction screen is shown.
+ * link), enters a registered email and submits. Password-reset emails are not
+ * wired up yet and the backend never writes the reset token to its logs, so the
+ * UI-level assertion is that the instruction screen is shown.
  */
 test('customer requests password reset through the UI', async ({
   page,

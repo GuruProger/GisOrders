@@ -1,4 +1,4 @@
-import { useNavigate, useSearchParams } from 'react-router'
+import { useNavigate } from 'react-router'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@/shared/lib/zodResolver'
@@ -20,8 +20,7 @@ export interface VerifyEmailFormProps {
 
 export function VerifyEmailForm({ token: tokenProp }: VerifyEmailFormProps) {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
-  const token = tokenProp ?? searchParams.get('token') ?? ''
+  const token = tokenProp ?? ''
 
   const verifyEmailMutation = useVerifyEmail()
   const {
