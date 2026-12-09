@@ -2,6 +2,9 @@ services:
   postgres_db:
     image: postgis/postgis:17-3.5
     restart: unless-stopped
+    # Entrypoint needs its default capabilities; only block privilege escalation.
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -20,6 +23,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     command: ["redis-server", "--appendonly", "yes", "--loglevel", "warning"]
     volumes:
       - redis_data:/data
@@ -37,6 +42,15 @@ services:
       dockerfile: Dockerfile.prod
       pull: true
     restart: unless-stopped
+    # Firmware-style hardening: immutable root filesystem, no privilege gain and
+    # no Linux capabilities. Writes are confined to the media volume and /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     # Backend is internal-only: no published port, reachable solely via nginx.
     environment:
       DB_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres_db:5432/${POSTGRES_DB}
@@ -45,6 +59,9 @@ services:
       # Fail fast if CORS_ORIGINS is left as the wildcard default.
       APP_ENV: production
       MEDIA_ROOT: /app/media
+      # The runtime image already sets this; repeated here so the read-only root
+      # stays bytecode-free even if the image ENV changes.
+      PYTHONDONTWRITEBYTECODE: "1"
     depends_on:
       postgres_db:
         condition: service_healthy
@@ -68,6 +85,16 @@ services:
       context: ./frontend
       pull: true
     restart: unless-stopped
+    read_only: true
+    # nginx needs writable temp and runtime paths; the master still binds :80 as
+    # root, so capabilities must NOT be dropped (NET_BIND_SERVICE, CHOWN,
+    # SETUID, SETGID are used by the stock entrypoint to drop worker privileges).
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /var/log/nginx
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${FRONTEND_PORT:-8080}:80"
     depends_on:
