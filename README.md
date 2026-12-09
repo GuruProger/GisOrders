@@ -205,6 +205,8 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 | `PUSH_ALLOWED_HOSTS` | JSON-массив разрешённых хостов push-сервисов | встроенный список |
 | `MEDIA_ROOT` | каталог для загруженных изображений | `backend/media` |
 | `MEDIA_MAX_UPLOAD_SIZE_MB` | максимальный размер загружаемого файла | `5` |
+| `MEDIA_URL_TTL_SECONDS` | срок жизни подписанной ссылки на файл, секунды (минимум 60) | `86400` |
+| `MEDIA_SIGNING_KEY` | ключ HMAC для ссылок `/media`; пусто — используется `JWT_SECRET_KEY` | не задан |
 | `UPLOAD_RATE_LIMIT` / `UPLOAD_RATE_WINDOW_SECONDS` | загрузок с одного пользователя за окно | `20` / `3600` |
 | `MAX_UPLOAD_BYTES_PER_USER` | квота учтённых загрузок пользователя, байт | `524288000` (500 МБ) |
 | `MAX_PHOTOS_PER_ORDER` | максимум фотографий в заказе | `5` |
@@ -223,9 +225,24 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 | Админ-панель | `GET /admin/stats` (admin; счётчики пользователей, заказов, откликов, чатов и сообщений, `orders_daily` — 14 дней по `created_at`) |
 | Отклики | `POST/GET /orders/{id}/proposals`, `GET /orders/proposals/my`, `GET/PATCH/DELETE /orders/proposals/{id}`, `POST /orders/{id}/proposals/{proposal_id}/accept` |
 | Чаты | `GET /chats/my`, `GET /chats/unread/count`, `GET /chats/{id}`, `POST /chats/{id}/messages`, `POST /chats/{id}/read`, `POST /chats/{id}/close` |
-| Загрузки | `POST /uploads/images` (multipart `file`); файлы отдаются с `/media/...` |
+| Загрузки | `POST /uploads/images` (multipart `file`); файлы отдаются с `/media/...` по подписанной ссылке |
 | Realtime | `WS /ws/chats/{chat_id}` (авторизация первым кадром) |
 | Система | `GET /health` — вне `/api/v1`, проверяет соединение с БД |
+
+## Медиа
+
+Каталог `/media` не публичен. API отдаёт ссылки вида
+`/media/images/<uuid>.webp?exp=<unix>&sig=<hmac>`: `exp` — срок действия
+(по умолчанию `MEDIA_URL_TTL_SECONDS=86400`), `sig` — HMAC-SHA256 от пути и
+срока. Подпись проверяется при каждом запросе; без неё или после истечения
+отдаётся `403`.
+
+В БД и во входящих запросах хранится канонический путь без query
+(`/media/images/<uuid>.webp`): ответы API подписывают его на лету, а загрузка
+возвращает подписанный URL для немедленного preview. Внешние URL (не
+начинающиеся с `MEDIA_URL/`) не подписываются и не изменяются. Если
+`MEDIA_SIGNING_KEY` не задан, используется `JWT_SECRET_KEY`; его ротация
+инвалидирует уже выданные ссылки до повторной подписи через API.
 
 ## Realtime
 
@@ -267,8 +284,8 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 - Редактировать и отзывать можно только `pending`-отклики.
 - В закрытый чат писать нельзя; доступ к чату есть только у его участников.
 - Заблокированный пользователь (`is_active=false`) не может войти, а выданные ранее токены перестают работать; блокировка доступна только админам.
-- `POST /uploads/images` принимает только JPEG, PNG и WebP до `MEDIA_MAX_UPLOAD_SIZE_MB`. Файл проверяется через Pillow (а не по расширению), поворачивается по EXIF, уменьшается до 1920 px по длинной стороне и сохраняется как WebP с UUID-именем; ответ содержит `url` для поля `photos` заказа. Загрузки ограничены по частоте (`UPLOAD_RATE_LIMIT` за `UPLOAD_RATE_WINDOW_SECONDS` на пользователя) и по суммарному объёму (`MAX_UPLOAD_BYTES_PER_USER`); в заказе допускается не более `MAX_PHOTOS_PER_ORDER` фотографий.
-- `/media/*` отдаётся статикой без авторизации: имена файлов — случайные UUID, содержимое не секретно.
+- `POST /uploads/images` принимает только JPEG, PNG и WebP до `MEDIA_MAX_UPLOAD_SIZE_MB`. Файл проверяется через Pillow (а не по расширению), поворачивается по EXIF, уменьшается до 1920 px по длинной стороне и сохраняется как WebP с UUID-именем; ответ содержит подписанный `url` для поля `photos` заказа. Загрузки ограничены по частоте (`UPLOAD_RATE_LIMIT` за `UPLOAD_RATE_WINDOW_SECONDS` на пользователя) и по суммарному объёму (`MAX_UPLOAD_BYTES_PER_USER`); в заказе допускается не более `MAX_PHOTOS_PER_ORDER` фотографий.
+- `/media/*` отдаётся только по подписанной и неистёкшей ссылке (`exp` + `sig`); без неё — `403`. В БД хранится канонический путь без query.
 - Realtime с `REDIS_URL` использует общий pub/sub-канал: событие, отправленное в одном воркере, получают клиенты всех воркеров. Без Redis события доставляются только внутри процесса (in-memory fallback).
 - Каждый HTTP-ответ содержит `X-Request-ID` (значение клиента сохраняется), а в логах есть request_id, метод, путь, статус и длительность запроса.
 - Заказы с истёкшим дедлайном не попадают в список доступных.
