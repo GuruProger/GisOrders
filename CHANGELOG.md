@@ -41,6 +41,11 @@
   production-окружения. Заглушка не отправляет письма и не логирует токены;
   SMTP/провайдер не подключён. Решение и план описаны в
   [`docs/decisions/email-delivery.md`](docs/decisions/email-delivery.md).
+- Ссылки на `/media` защищены HMAC-подписью и сроком действия
+  (`MEDIA_URL_TTL_SECONDS`): API отдаёт подписанные URL, в БД и входящих
+  запросах остаётся канонический путь. Ключ задаётся в `MEDIA_SIGNING_KEY`, по
+  умолчанию используется `JWT_SECRET_KEY`. Обоснование — в
+  [`docs/decisions/media-access.md`](docs/decisions/media-access.md).
 
 ## [1.1.0] - 2026-12-08
 

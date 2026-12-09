@@ -9,6 +9,7 @@
 | Не добавлять отзывы и рейтинги | Отклонено | [`../decision-no-reviews-ratings.md`](../decision-no-reviews-ratings.md) |
 | Не добавлять жалобы и модерацию жалоб | Отклонено | [`../decision-no-complaints.md`](../decision-no-complaints.md) |
 | Отложить доставку email до production | Принято | [`email-delivery.md`](email-delivery.md) |
+| Доступ к `/media` по подписанным ссылкам | Принято | [`media-access.md`](media-access.md) |
 
 ## Когда добавлять ADR
 

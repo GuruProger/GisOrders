@@ -24,6 +24,9 @@ cp .env.example .env
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` — БД и пароль;
 - `JWT_SECRET_KEY` — случайная строка не короче 32 символов
   (`openssl rand -hex 32`);
+- `MEDIA_SIGNING_KEY` — отдельный ключ HMAC для ссылок на `/media` (без него
+  используется `JWT_SECRET_KEY`; его ротация инвалидирует выданные ссылки) и
+  `MEDIA_URL_TTL_SECONDS` — срок их жизни, по умолчанию 86400;
 - при необходимости `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
   `VAPID_SUBJECT` для Web Push;
 - `FRONTEND_PORT`, если стандартный порт 8080 занят. `BACKEND_PORT` нужен
