@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from core.config import Settings
+from core.config import Settings, api_doc_urls
 
 DB_URL = "postgresql+asyncpg://user:password@localhost:5432/test"
 
@@ -128,3 +128,66 @@ def test_upload_and_photo_limits_defaults():
 	assert settings.upload_rate_window_seconds == 3600
 	assert settings.max_upload_bytes_per_user == 500 * 1024 * 1024
 	assert settings.max_photos_per_order == 5
+
+
+def test_is_production_defaults_to_false():
+	settings = Settings(DB_URL=DB_URL, JWT_SECRET_KEY="x" * 32)
+	assert settings.app_env == "development"
+	assert settings.is_production is False
+
+
+@pytest.mark.parametrize("app_env", ["development", "dev", "staging", "test", ""])
+def test_is_production_false_for_non_production_envs(app_env):
+	settings = Settings(DB_URL=DB_URL, JWT_SECRET_KEY="x" * 32, APP_ENV=app_env)
+	assert settings.is_production is False
+
+
+@pytest.mark.parametrize(
+	"app_env",
+	["production", "prod", "PRODUCTION", "Prod", " proD ", " production\n"],
+)
+def test_is_production_true_for_production_aliases(app_env):
+	"""Значение APP_ENV сравнивается без учёта регистра и пробелов."""
+	settings = Settings(
+		DB_URL=DB_URL,
+		JWT_SECRET_KEY="x" * 32,
+		APP_ENV=app_env,
+		cors_origins=["https://app.example.com"],
+	)
+	assert settings.is_production is True
+
+
+def test_api_doc_urls_enabled_outside_production():
+	assert api_doc_urls(False) == {
+		"docs_url": "/docs",
+		"redoc_url": "/redoc",
+		"openapi_url": "/openapi.json",
+	}
+
+
+def test_api_doc_urls_disabled_in_production():
+	"""В production маршруты документации должны отсутствовать полностью."""
+	assert api_doc_urls(True) == {
+		"docs_url": None,
+		"redoc_url": None,
+		"openapi_url": None,
+	}
+
+
+def test_docs_routes_are_not_registered_in_production_app():
+	from fastapi import FastAPI
+
+	probe = FastAPI(**api_doc_urls(is_production=True))
+	paths = {route.path for route in probe.routes}
+	assert not paths & {"/docs", "/redoc", "/openapi.json"}
+
+
+def test_app_wires_doc_urls_from_settings():
+	"""main.app строится из singleton-настроек, поэтому здесь проверяется проводка."""
+	import main
+	from core.config import settings
+
+	urls = api_doc_urls(settings.is_production)
+	assert main.app.docs_url == urls["docs_url"]
+	assert main.app.redoc_url == urls["redoc_url"]
+	assert main.app.openapi_url == urls["openapi_url"]

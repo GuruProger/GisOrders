@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from api import router as api_router
 from api.v1.ws.event_bus import event_bus
-from core.config import settings
+from core.config import api_doc_urls, settings
 from core.database import db_helper
 from core.errors import ServiceUnavailableError, register_error_handlers
 from core.logging import configure_logging
@@ -34,7 +34,7 @@ async def lifespan(lifespan_app: FastAPI):
         await event_bus.stop()
         await db_helper.dispose()  # Закрываем соединение с бд
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, **api_doc_urls(settings.is_production))
 
 register_error_handlers(app)
 

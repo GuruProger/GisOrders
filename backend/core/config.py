@@ -175,9 +175,13 @@ class Settings(BaseSettings):
 	# Окружение приложения. В production wildcard-origin запрещён.
 	app_env: str = Field(default="development", alias="APP_ENV")
 
+	@property
+	def is_production(self) -> bool:
+		return self.app_env.strip().lower() in {"production", "prod"}
+
 	@model_validator(mode="after")
 	def validate_production_cors(self) -> "Settings":
-		if self.app_env.strip().lower() in {"production", "prod"}:
+		if self.is_production:
 			if "*" in self.cors_origins:
 				raise ValueError(
 					"CORS_ORIGINS не может содержать \"*\" в production: "
@@ -211,6 +215,21 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
 	return Settings()
+
+
+def api_doc_urls(is_production: bool) -> dict[str, str | None]:
+	"""URL-ы интерактивной документации API.
+
+	В production документация полностью отключена: маршрутов /docs, /redoc
+	и /openapi.json не существует, а не просто скрыто их содержимое.
+	"""
+	if is_production:
+		return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+	return {
+		"docs_url": "/docs",
+		"redoc_url": "/redoc",
+		"openapi_url": "/openapi.json",
+	}
 
 
 settings = get_settings()
