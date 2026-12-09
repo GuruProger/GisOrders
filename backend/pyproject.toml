@@ -12,7 +12,7 @@ dependencies = [
     "greenlet>=3.2.4",
     "pillow>=13.0.0",
     "pywebpush>=2.2.0",
-    "pydantic-settings>=2.14.2",
+    "pydantic-settings>=2.16.4",
     "pydantic[email]==2.12.0a1",
     "pyjwt>=2.10.1",
     "python-multipart==0.0.34",
