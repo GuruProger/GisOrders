@@ -14,9 +14,8 @@ from core.errors import (
 	BusinessRuleError,
 	ForbiddenError,
 	NotFoundError,
-	RateLimitError,
 )
-from core.rate_limit import RateLimiter, build_rate_limiter
+from core.rate_limit import build_rate_limiter, enforce_rate_limit, rate_limit_key
 from core.security import get_current_active_user
 
 from ..admin.audit import AdminAuditAction, record_admin_action
@@ -63,21 +62,6 @@ push_subscribe_limiter = build_rate_limiter(
 )
 
 
-def _rate_limit_key(request: Request, scope: str, subject: str = "") -> str:
-	host = request.client.host if request.client else "unknown"
-	return f"{scope}:{host}:{subject}".rstrip(":")
-
-
-async def _enforce_rate_limit(limiter: RateLimiter, key: str) -> None:
-	allowed, retry_after = await limiter.allow(key)
-	if not allowed:
-		raise RateLimitError(
-			"Слишком много попыток. Попробуйте позже",
-			code="rate_limited",
-			headers={"Retry-After": str(retry_after)},
-		)
-
-
 @router.post(
 	"/register",
 	response_model=UserResponse,
@@ -89,7 +73,7 @@ async def register(
 		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 ):
-	await _enforce_rate_limit(register_limiter, _rate_limit_key(request, "register"))
+	await enforce_rate_limit(register_limiter, rate_limit_key(request, "register"))
 	return await UserService.create_user(session, user_data)
 
 
@@ -127,10 +111,11 @@ def _origin_allowed(request: Request) -> bool:
 	"""CSRF-проверка для запросов с cookie.
 
 	Проверяем ``Origin`` только для cookie-источника и только когда задан
-	явный allowlist CORS. Запросы без ``Origin`` (curl, API-клиенты) и
-	режим ``cors_origins == ["*"]`` не блокируются.
+	явный allowlist CORS. Запросы без ``Origin`` (curl, API-клиенты) не
+	блокируются. Wildcard ``"*"`` в любом месте списка (как в Starlette)
+	означает разрешение любого источника.
 	"""
-	if settings.cors_origins == ["*"]:
+	if "*" in settings.cors_origins:
 		return True
 	origin = request.headers.get("origin")
 	if origin is None:
@@ -199,9 +184,9 @@ async def login_form(
 	"""
 	Принимает данные как form-data (username/password).
 	"""
-	await _enforce_rate_limit(
+	await enforce_rate_limit(
 		login_limiter,
-		_rate_limit_key(request, "login", form_data.username),
+		rate_limit_key(request, "login", form_data.username),
 	)
 	user, refresh_token = await _create_login_response(
 		session, form_data.username, form_data.password
@@ -230,9 +215,9 @@ async def login_json(
 	"""
 	Принимает данные как JSON объект.
 	"""
-	await _enforce_rate_limit(
+	await enforce_rate_limit(
 		login_limiter,
-		_rate_limit_key(request, "login", str(login_data.email)),
+		rate_limit_key(request, "login", str(login_data.email)),
 	)
 	user, refresh_token = await _create_login_response(
 		session, str(login_data.email), login_data.password
@@ -324,9 +309,9 @@ async def forgot_password(
 		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 ):
-	await _enforce_rate_limit(
+	await enforce_rate_limit(
 		forgot_password_limiter,
-		_rate_limit_key(request, "forgot_password", str(data.email)),
+		rate_limit_key(request, "forgot_password", str(data.email)),
 	)
 	user = await UserService.get_user_by_email(session, str(data.email))
 	if user:
@@ -763,9 +748,9 @@ async def push_subscribe(
 	session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 	current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-	await _enforce_rate_limit(
+	await enforce_rate_limit(
 		push_subscribe_limiter,
-		_rate_limit_key(request, "push_subscribe", str(current_user.id)),
+		rate_limit_key(request, "push_subscribe", str(current_user.id)),
 	)
 	subscription = await PushSubscriptionService.create_or_update(
 		session,

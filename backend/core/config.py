@@ -85,6 +85,10 @@ class Settings(BaseSettings):
 	media_url: str = "/media"
 	max_upload_size_mb: int = Field(default=5, alias="MEDIA_MAX_UPLOAD_SIZE_MB")
 	max_image_dimension: int = 1920
+	# Лимит запросов на загрузку с одного пользователя и общий объём его хранилища.
+	upload_rate_limit: int = 20
+	upload_rate_window_seconds: int = 3600
+	max_upload_bytes_per_user: int = 500 * 1024 * 1024
 	
 	@field_validator("media_url")
 	@classmethod
@@ -96,6 +100,7 @@ class Settings(BaseSettings):
 	
 	# Бизнес-логика
 	max_proposals_per_day: int = 3
+	max_photos_per_order: int = 5
 	
 	# Redis: общий rate limiting и WebSocket pub/sub для нескольких воркеров.
 	# Если не задан, используется in-memory fallback (один процесс).
@@ -167,6 +172,23 @@ class Settings(BaseSettings):
 	cors_origins: list[str] = ["*"]
 	cors_allow_credentials: bool = False
 	
+	# Окружение приложения. В production wildcard-origin запрещён.
+	app_env: str = Field(default="development", alias="APP_ENV")
+
+	@model_validator(mode="after")
+	def validate_production_cors(self) -> "Settings":
+		if self.app_env.strip().lower() in {"production", "prod"}:
+			if "*" in self.cors_origins:
+				raise ValueError(
+					"CORS_ORIGINS не может содержать \"*\" в production: "
+					"укажите явный список источников"
+				)
+			if not self.cors_origins:
+				raise ValueError(
+					"CORS_ORIGINS должен быть непустым списком в production"
+				)
+		return self
+
 	# Настройки чтения переменных окружения
 	model_config = SettingsConfigDict(
 		env_file=PROJECT_ROOT / ".env",

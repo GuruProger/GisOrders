@@ -3,6 +3,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from core.config import settings
 from core.time import as_utc, utcnow
 
 from .models import OrderStatus, ProposalStatus
@@ -22,6 +23,12 @@ class OrderBase(BaseModel):
 	tree_diameter: float = Field(..., gt=0)
 	photos: Optional[List[str]] = None
 	
+	@field_validator('photos')
+	def validate_photos_count(cls, v):
+		if v is not None and len(v) > settings.max_photos_per_order:
+			raise ValueError(f'Не более {settings.max_photos_per_order} фотографий')
+		return v
+
 	@field_validator('tree_type')
 	def normalize_tree_type_value(cls, v: str) -> str:
 		return normalize_tree_type(v)
@@ -62,6 +69,12 @@ class OrderUpdate(BaseModel):
 	lat: Optional[float] = Field(None, ge=-90, le=90)
 	lon: Optional[float] = Field(None, ge=-180, le=180)
 	
+	@field_validator('photos')
+	def validate_photos_count(cls, v):
+		if v is not None and len(v) > settings.max_photos_per_order:
+			raise ValueError(f'Не более {settings.max_photos_per_order} фотографий')
+		return v
+
 	@model_validator(mode="after")
 	def validate_coordinates_pair(self):
 		if (self.lat is None) != (self.lon is None):

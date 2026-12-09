@@ -5,9 +5,11 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
 
+from fastapi import Request
 from redis.asyncio import Redis
 
 from core.config import settings
+from core.errors import RateLimitError
 from core.redis import create_redis_client
 
 logger = logging.getLogger(__name__)
@@ -129,3 +131,20 @@ def build_rate_limiter(limit: int, window_seconds: int) -> RateLimiter:
 		window_seconds=window_seconds,
 		redis_client=create_redis_client(settings.redis_url),
 	)
+
+
+def rate_limit_key(request: Request, scope: str, subject: str = "") -> str:
+	"""Собирает ключ лимита из области, IP клиента и субъекта (email, id)."""
+	host = request.client.host if request.client else "unknown"
+	return f"{scope}:{host}:{subject}".rstrip(":")
+
+
+async def enforce_rate_limit(limiter: RateLimiter, key: str) -> None:
+	"""Прерывает запрос 429-ошибкой, если лимит для ключа исчерпан."""
+	allowed, retry_after = await limiter.allow(key)
+	if not allowed:
+		raise RateLimitError(
+			"Слишком много попыток. Попробуйте позже",
+			code="rate_limited",
+			headers={"Retry-After": str(retry_after)},
+		)

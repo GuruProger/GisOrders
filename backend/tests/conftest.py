@@ -11,6 +11,7 @@ from sqlalchemy.pool import NullPool
 
 from api.v1.chat.models import Chat, Message  # noqa: F401
 from api.v1.orders.models import Order, OrderProposal, OrderStatus
+from api.v1.uploads.models import UploadedImage  # noqa: F401
 
 # Импортируем все модели, чтобы Base.metadata знал о них при create_all
 from api.v1.users.models import User
@@ -86,13 +87,16 @@ async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 @pytest.fixture(autouse=True)
 def reset_rate_limiters():
     """Лимиты живут в памяти процесса - сбрасываем их между тестами."""
+    from api.v1.uploads.routers import upload_limiter
     from api.v1.users.routers import login_limiter, register_limiter
 
     login_limiter.reset()
     register_limiter.reset()
+    upload_limiter.reset()
     yield
     login_limiter.reset()
     register_limiter.reset()
+    upload_limiter.reset()
 
 
 @pytest_asyncio.fixture

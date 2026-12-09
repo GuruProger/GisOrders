@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from api.v1.uploads.cleanup import MediaCleanupService
+from api.v1.uploads.models import UploadedImage
 from api.v1.users.models import RefreshToken
 from api.v1.users.services import RefreshTokenService
 from core.config import settings
@@ -97,3 +98,68 @@ async def test_media_cleanup_dry_run_keeps_files(db, tmp_path, order):
 
 	assert removed == [orphan]
 	assert orphan.is_file()
+
+
+@pytest.mark.asyncio
+async def test_media_cleanup_removes_bookkeeping_of_deleted_orphans(
+		db, tmp_path, customer, order
+):
+	"""Строка учёта удаляется вместе с файлом, а у referenced-файла остаётся."""
+	images = tmp_path / "images"
+	images.mkdir()
+
+	referenced = images / "referenced.webp"
+	orphan = images / "orphan.webp"
+	for path in (referenced, orphan):
+		path.write_bytes(b"RIFF-test")
+
+	order.photos = [f"{settings.media_url}/images/{referenced.name}"]
+	referenced_url = f"{settings.media_url}/images/{referenced.name}"
+	orphan_url = f"{settings.media_url}/images/{orphan.name}"
+	db.add_all([
+		UploadedImage(user_id=customer.id, url=referenced_url, size_bytes=10),
+		UploadedImage(user_id=customer.id, url=orphan_url, size_bytes=20),
+	])
+	await db.flush()
+
+	old = time.time() - 3 * 3600
+	os.utime(referenced, (old, old))
+	os.utime(orphan, (old, old))
+
+	removed = await MediaCleanupService.cleanup_orphans(
+		db,
+		media_root=tmp_path,
+		min_age_seconds=3600,
+	)
+
+	assert removed == [orphan]
+	urls = (await db.execute(select(UploadedImage.url))).scalars().all()
+	assert referenced_url in urls
+	assert orphan_url not in urls
+
+
+@pytest.mark.asyncio
+async def test_media_cleanup_dry_run_keeps_bookkeeping(db, tmp_path, customer):
+	"""Dry run не удаляет ни файлы, ни строки учёта."""
+	images = tmp_path / "images"
+	images.mkdir()
+	orphan = images / "orphan.webp"
+	orphan.write_bytes(b"RIFF-test")
+	orphan_url = f"{settings.media_url}/images/{orphan.name}"
+	db.add(UploadedImage(user_id=customer.id, url=orphan_url, size_bytes=20))
+	await db.flush()
+
+	old = time.time() - 3 * 3600
+	os.utime(orphan, (old, old))
+
+	removed = await MediaCleanupService.cleanup_orphans(
+		db,
+		media_root=tmp_path,
+		min_age_seconds=3600,
+		dry_run=True,
+	)
+
+	assert removed == [orphan]
+	assert orphan.is_file()
+	urls = (await db.execute(select(UploadedImage.url))).scalars().all()
+	assert orphan_url in urls

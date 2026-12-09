@@ -35,12 +35,15 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.prod
+      pull: true
     restart: unless-stopped
     # Backend is internal-only: no published port, reachable solely via nginx.
     environment:
       DB_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres_db:5432/${POSTGRES_DB}
       REDIS_URL: redis://redis:6379/0
       LOG_JSON: "true"
+      # Fail fast if CORS_ORIGINS is left as the wildcard default.
+      APP_ENV: production
       MEDIA_ROOT: /app/media
     depends_on:
       postgres_db:
@@ -63,6 +66,7 @@ services:
   frontend:
     build:
       context: ./frontend
+      pull: true
     restart: unless-stopped
     ports:
       - "${FRONTEND_PORT:-8080}:80"

@@ -79,3 +79,52 @@ def test_push_max_subscriptions_must_be_positive():
 			JWT_SECRET_KEY="x" * 32,
 			PUSH_MAX_SUBSCRIPTIONS_PER_USER=0,
 		)
+
+
+def test_production_rejects_wildcard_cors_origins():
+	"""В production wildcard-origin запрещён: он открывает API любому сайту."""
+	with pytest.raises(ValidationError):
+		Settings(
+			DB_URL=DB_URL,
+			JWT_SECRET_KEY="x" * 32,
+			APP_ENV="production",
+			cors_origins=["*"],
+		)
+
+
+def test_production_rejects_empty_cors_origins():
+	with pytest.raises(ValidationError):
+		Settings(
+			DB_URL=DB_URL,
+			JWT_SECRET_KEY="x" * 32,
+			APP_ENV="production",
+			cors_origins=[],
+		)
+
+
+def test_production_accepts_explicit_cors_origins():
+	settings = Settings(
+		DB_URL=DB_URL,
+		JWT_SECRET_KEY="x" * 32,
+		APP_ENV="production",
+		cors_origins=["https://app.example.com"],
+	)
+	assert settings.cors_origins == ["https://app.example.com"]
+
+
+def test_development_allows_wildcard_cors_origins():
+	settings = Settings(
+		DB_URL=DB_URL,
+		JWT_SECRET_KEY="x" * 32,
+		cors_origins=["*"],
+	)
+	assert settings.app_env == "development"
+	assert settings.cors_origins == ["*"]
+
+
+def test_upload_and_photo_limits_defaults():
+	settings = Settings(DB_URL=DB_URL, JWT_SECRET_KEY="x" * 32)
+	assert settings.upload_rate_limit == 20
+	assert settings.upload_rate_window_seconds == 3600
+	assert settings.max_upload_bytes_per_user == 500 * 1024 * 1024
+	assert settings.max_photos_per_order == 5

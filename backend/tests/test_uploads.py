@@ -2,7 +2,9 @@ import io
 
 import pytest
 from PIL import Image
+from sqlalchemy import select
 
+from api.v1.uploads.models import UploadedImage
 from core.config import settings
 
 UPLOAD_API = "/api/v1/uploads/images"
@@ -150,6 +152,76 @@ async def test_upload_requires_authentication(client, media_root):
 	resp = await upload(client, make_image())
 
 	assert resp.status_code == 401, resp.text
+
+
+@pytest.mark.asyncio
+async def test_upload_records_owner_and_size(
+		client, db, media_root, customer, current_user_override
+):
+	"""Успешная загрузка создаёт запись учёта с URL и размером из ответа."""
+	from conftest import auth_headers
+
+	current_user_override.switch_to(customer)
+
+	resp = await upload(client, make_image(), headers=auth_headers(customer.id))
+
+	assert resp.status_code == 200, resp.text
+	body = resp.json()
+	row = (
+		await db.execute(
+			select(UploadedImage).where(UploadedImage.url == body["url"])
+		)
+	).scalar_one()
+	assert row.user_id == customer.id
+	assert row.size_bytes == body["size"]
+
+
+@pytest.mark.asyncio
+async def test_upload_rejects_when_user_quota_exceeded(
+		client, db, media_root, customer, current_user_override, monkeypatch
+):
+	"""Превышение квоты возвращает 400 и не оставляет ни файла, ни записи."""
+	from conftest import auth_headers
+
+	monkeypatch.setattr(settings, "max_upload_bytes_per_user", 1)
+	current_user_override.switch_to(customer)
+
+	resp = await upload(client, make_image(), headers=auth_headers(customer.id))
+
+	assert resp.status_code == 400, resp.text
+	assert resp.json()["error_code"] == "upload_quota_exceeded"
+	assert not (media_root / "images").exists() or not any(
+		(media_root / "images").iterdir()
+	)
+	assert (await db.execute(select(UploadedImage))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_upload_is_rate_limited(
+		client, media_root, customer, current_user_override, monkeypatch
+):
+	"""После исчерпания лимита загрузки отвечают 429 с Retry-After."""
+	from conftest import auth_headers
+
+	import api.v1.uploads.routers as uploads_router
+	from core.rate_limit import build_rate_limiter
+
+	monkeypatch.setattr(
+		uploads_router,
+		"upload_limiter",
+		build_rate_limiter(limit=1, window_seconds=3600),
+	)
+	current_user_override.switch_to(customer)
+	headers = auth_headers(customer.id)
+
+	first = await upload(client, make_image(), headers=headers)
+	assert first.status_code == 200, first.text
+
+	blocked = await upload(client, make_image(), headers=headers)
+
+	assert blocked.status_code == 429, blocked.text
+	assert blocked.json()["error_code"] == "rate_limited"
+	assert "Retry-After" in blocked.headers
 
 
 @pytest.mark.asyncio

@@ -96,4 +96,5 @@ db_helper = DatabaseHelper(
 from api.v1.admin.models import AdminAuditLog  # noqa: E402, F401
 from api.v1.chat.models import Chat, Message  # noqa: E402, F401
 from api.v1.orders.models import Order, OrderProposal, OrderStatus  # noqa: E402, F401
+from api.v1.uploads.models import UploadedImage  # noqa: E402, F401
 from api.v1.users.models import User  # noqa: E402, F401
