@@ -130,6 +130,31 @@ def test_upload_and_photo_limits_defaults():
 	assert settings.max_photos_per_order == 5
 
 
+def test_media_signing_defaults_to_jwt_secret():
+	settings = Settings(DB_URL=DB_URL, JWT_SECRET_KEY="x" * 32)
+	assert settings.media_url_ttl_seconds == 86400
+	assert settings.media_signing_secret == settings.jwt_secret_key
+
+
+def test_media_signing_key_overrides_jwt_secret():
+	settings = Settings(
+		DB_URL=DB_URL,
+		JWT_SECRET_KEY="x" * 32,
+		MEDIA_SIGNING_KEY="media-key",
+	)
+	assert settings.media_signing_secret == "media-key"
+
+
+@pytest.mark.parametrize("ttl", [0, 59])
+def test_media_url_ttl_must_be_at_least_minute(ttl):
+	with pytest.raises(ValidationError):
+		Settings(
+			DB_URL=DB_URL,
+			JWT_SECRET_KEY="x" * 32,
+			MEDIA_URL_TTL_SECONDS=ttl,
+		)
+
+
 def test_is_production_defaults_to_false():
 	settings = Settings(DB_URL=DB_URL, JWT_SECRET_KEY="x" * 32)
 	assert settings.app_env == "development"

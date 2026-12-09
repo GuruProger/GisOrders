@@ -1,4 +1,5 @@
 import io
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from PIL import Image
@@ -6,6 +7,7 @@ from sqlalchemy import select
 
 from api.v1.uploads.models import UploadedImage
 from core.config import settings
+from core.media import canonical_media_url, verify_media_signature
 
 UPLOAD_API = "/api/v1/uploads/images"
 MEDIA_API = "/media"
@@ -49,12 +51,21 @@ async def test_upload_converts_image_to_webp(
 
 	assert resp.status_code == 200, resp.text
 	body = resp.json()
-	assert body["url"].startswith(f"{MEDIA_API}/images/")
-	assert body["url"].endswith(".webp")
+	canonical = canonical_media_url(body["url"])
+	assert canonical.startswith(f"{MEDIA_API}/images/")
+	assert canonical.endswith(".webp")
+	assert body["url"] != canonical, "Ответ загрузки должен содержать подписанный URL"
+	query = parse_qs(urlsplit(body["url"]).query)
+	assert set(query) == {"exp", "sig"}
+	assert verify_media_signature(
+		canonical,
+		query["exp"][0],
+		query["sig"][0],
+	)
 	assert body["width"] == 800
 	assert body["height"] == 600
 
-	stored = media_root / body["url"].removeprefix(f"{MEDIA_API}/")
+	stored = media_root / canonical.removeprefix(f"{MEDIA_API}/")
 	assert stored.is_file(), "Файл должен быть записан в MEDIA_ROOT"
 
 	with Image.open(stored) as image:
@@ -167,11 +178,15 @@ async def test_upload_records_owner_and_size(
 
 	assert resp.status_code == 200, resp.text
 	body = resp.json()
+	canonical = canonical_media_url(body["url"])
+	assert body["url"] != canonical
+
 	row = (
 		await db.execute(
-			select(UploadedImage).where(UploadedImage.url == body["url"])
+			select(UploadedImage).where(UploadedImage.url == canonical)
 		)
 	).scalar_one()
+	assert row.url == canonical
 	assert row.user_id == customer.id
 	assert row.size_bytes == body["size"]
 
@@ -233,6 +248,10 @@ async def test_uploaded_image_is_served_from_media(client, customer, current_use
 	resp = await upload(client, make_image(), headers=auth_headers(customer.id))
 	assert resp.status_code == 200, resp.text
 	url = resp.json()["url"]
+	canonical = canonical_media_url(url)
+
+	unsigned = await client.get(canonical)
+	assert unsigned.status_code == 403, unsigned.text
 
 	served = await client.get(url)
 
@@ -241,5 +260,5 @@ async def test_uploaded_image_is_served_from_media(client, customer, current_use
 	assert served.content[:4] == b"RIFF"
 
 	# Убираем файл из рабочего MEDIA_ROOT, чтобы не мусорить между прогонами
-	stored = settings.media_root / url.removeprefix(f"{MEDIA_API}/")
+	stored = settings.media_root / canonical.removeprefix(f"{MEDIA_API}/")
 	stored.unlink(missing_ok=True)

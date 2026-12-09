@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from api import router as api_router
@@ -13,6 +12,7 @@ from core.config import api_doc_urls, settings
 from core.database import db_helper
 from core.errors import ServiceUnavailableError, register_error_handlers
 from core.logging import configure_logging
+from core.media import SignedStaticFiles
 from core.middleware import RequestIDMiddleware
 
 logger = logging.getLogger(__name__)
@@ -59,12 +59,12 @@ async def health():
 	
 	return {"status": "ok", "database": "ok"}
 
-# Загруженные изображения отдаются напрямую, без авторизации:
-# URL содержит неугадываемый UUID, а сами файлы не секретны.
+# Загруженные изображения доступны только по подписанной ссылке с ограниченным
+# сроком действия: сам каталог /media не публичен.
 settings.media_root.mkdir(parents=True, exist_ok=True)
 app.mount(
     settings.media_url,
-    StaticFiles(directory=settings.media_root),
+    SignedStaticFiles(directory=settings.media_root),
     name="media",
 )
 
