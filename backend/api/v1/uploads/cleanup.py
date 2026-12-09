@@ -1,12 +1,13 @@
 import time
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import settings
 
 from ..orders.models import Order
+from .models import UploadedImage
 
 
 class MediaCleanupService:
@@ -53,8 +54,27 @@ class MediaCleanupService:
 			if not dry_run:
 				path.unlink(missing_ok=True)
 		
+		if removed and not dry_run:
+			await MediaCleanupService._delete_bookkeeping(session, root, removed)
+
 		return removed
 	
+	@staticmethod
+	async def _delete_bookkeeping(
+			session: AsyncSession,
+			media_root: Path,
+			removed: list[Path],
+	) -> None:
+		"""Удаляет строки учёта для файлов, которые только что удалили."""
+		prefix = settings.media_url.rstrip("/")
+		urls = [
+			f"{prefix}/{path.resolve().relative_to(media_root).as_posix()}"
+			for path in removed
+		]
+		await session.execute(
+			delete(UploadedImage).where(UploadedImage.url.in_(urls))
+		)
+
 	@staticmethod
 	async def _collect_references(
 			session: AsyncSession,

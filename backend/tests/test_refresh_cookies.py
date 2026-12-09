@@ -200,6 +200,26 @@ async def test_cookie_refresh_with_allowed_origin_succeeds(
 
 
 @pytest.mark.asyncio
+async def test_cookie_refresh_with_wildcard_anywhere_allows_any_origin(
+	client, db, customer, monkeypatch
+):
+	"""Wildcard в любом месте списка означает allow-all, как в Starlette."""
+	from core.config import settings
+
+	await login(client, customer)
+	monkeypatch.setattr(
+		settings, "cors_origins", ["*", "https://app.example.com"]
+	)
+
+	resp = await client.post(
+		REFRESH_API,
+		headers={"Origin": "https://evil.example.com"},
+	)
+
+	assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
 async def test_body_refresh_ignores_foreign_origin(
 	client, db, customer, monkeypatch
 ):

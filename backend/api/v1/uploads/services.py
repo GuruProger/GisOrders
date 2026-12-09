@@ -3,10 +3,14 @@ import uuid
 
 from fastapi import UploadFile
 from PIL import Image, ImageOps, UnidentifiedImageError
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from core.config import settings
-from core.errors import BadRequestError, PayloadTooLargeError
+from core.errors import BadRequestError, BusinessRuleError, PayloadTooLargeError
+
+from .models import UploadedImage
 
 # Форматы, которые принимаем на вход. Всё остальное - 400.
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
@@ -17,9 +21,55 @@ class ImageUploadService:
 	"""Сохраняет загруженные изображения в MEDIA_ROOT как WebP."""
 	
 	@staticmethod
-	async def save(file: UploadFile) -> dict:
+	async def save(file: UploadFile, session: AsyncSession, user_id: int) -> dict:
 		data = await ImageUploadService._read_limited(file)
-		return await run_in_threadpool(ImageUploadService._process_and_store, data)
+		payload, width, height = await run_in_threadpool(
+			ImageUploadService._encode, data
+		)
+		size = len(payload)
+
+		used = await ImageUploadService._used_bytes(session, user_id)
+		if used + size > settings.max_upload_bytes_per_user:
+			raise BusinessRuleError(
+				"Достигнут лимит хранилища для загрузок",
+				code="upload_quota_exceeded",
+				resource="upload",
+			)
+
+		filename = f"{uuid.uuid4().hex}.webp"
+		directory = settings.media_root / "images"
+		directory.mkdir(parents=True, exist_ok=True)
+		path = directory / filename
+		url = f"{settings.media_url}/images/{filename}"
+
+		await run_in_threadpool(path.write_bytes, payload)
+
+		record = UploadedImage(user_id=user_id, url=url, size_bytes=size)
+		session.add(record)
+		try:
+			await session.flush()
+		except Exception:
+			# Файл без записи в БД стал бы неучитываемым мусором - удаляем.
+			path.unlink(missing_ok=True)
+			raise
+
+		return {
+			"url": url,
+			"width": width,
+			"height": height,
+			"size": size,
+			"content_type": "image/webp",
+		}
+
+	@staticmethod
+	async def _used_bytes(session: AsyncSession, user_id: int) -> int:
+		"""Суммарный размер уже учтённых загрузок пользователя."""
+		total = await session.scalar(
+			select(func.coalesce(func.sum(UploadedImage.size_bytes), 0)).where(
+				UploadedImage.user_id == user_id
+			)
+		)
+		return int(total or 0)
 	
 	@staticmethod
 	async def _read_limited(file: UploadFile) -> bytes:
@@ -48,7 +98,8 @@ class ImageUploadService:
 		return b"".join(chunks)
 	
 	@staticmethod
-	def _process_and_store(data: bytes) -> dict:
+	def _encode(data: bytes) -> tuple[bytes, int, int]:
+		"""Декодирует, уменьшает и кодирует изображение в WebP в памяти."""
 		image = ImageUploadService._decode(data)
 		
 		try:
@@ -65,23 +116,13 @@ class ImageUploadService:
 			else:
 				image = image.convert("RGB")
 			
-			directory = settings.media_root / "images"
-			directory.mkdir(parents=True, exist_ok=True)
-			
-			filename = f"{uuid.uuid4().hex}.webp"
-			path = directory / filename
 			width, height = image.size
-			image.save(path, format="WEBP", quality=85, method=6)
+			buffer = io.BytesIO()
+			image.save(buffer, format="WEBP", quality=85, method=6)
 		finally:
 			image.close()
 		
-		return {
-			"url": f"{settings.media_url}/images/{filename}",
-			"width": width,
-			"height": height,
-			"size": path.stat().st_size,
-			"content_type": "image/webp",
-		}
+		return buffer.getvalue(), width, height
 	
 	@staticmethod
 	def _decode(data: bytes) -> Image.Image:
