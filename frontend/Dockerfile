@@ -6,7 +6,7 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.29-alpine
 COPY nginx-map.conf /etc/nginx/conf.d/00-proxy-maps.conf
 COPY nginx-logging.conf /etc/nginx/conf.d/00-logging.conf
 COPY nginx.conf /etc/nginx/conf.d/default.conf
