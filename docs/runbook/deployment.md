@@ -40,6 +40,11 @@ git clone git@github.com:GuruProger/GisOrders.git
 cd GisOrders
 cp .env.example .env
 # отредактировать .env
+# Обязательно для production:
+#   CORS_ORIGINS=["https://<публичный-домен-UI>"] — явный список без "*",
+#   иначе backend не стартует (APP_ENV=production задан в compose).
+#   Refresh-cookie требует HTTPS; при UI и API на разных поддоменах задайте
+#   REFRESH_COOKIE_DOMAIN, а внешний прокси должен передавать X-Forwarded-Proto.
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
@@ -83,7 +88,10 @@ docker compose -f docker-compose.prod.yml logs --tail=200 backend
 ```
 
 `up -d --build` пересоздаёт только изменившиеся сервисы. Postgres и Redis
-продолжают работать, данные сохраняются в томах.
+продолжают работать, данные сохраняются в томах. У сервисов выставлен
+`build.pull: true`, поэтому базовые образы (`python:3.12-slim`, `nginx`, `node`)
+перезатягиваются при каждой сборке. CI дополнительно сканирует образы Trivy
+(CRITICAL/HIGH) и проверяет зависимости через `pip-audit`/`pnpm audit`.
 
 ## Откат
 
@@ -106,4 +114,6 @@ docker compose -f docker-compose.prod.yml up -d --build
 - [ ] `/health` отвечает 200.
 - [ ] Frontend открывается, вход и список заказов работают.
 - [ ] В логах нет ошибок миграций и подключения к БД.
+- [ ] `CORS_ORIGINS` — явный список с публичным origin (backend не стартует с `*`).
+- [ ] Внешний прокси терминирует HTTPS и передаёт `X-Forwarded-Proto`.
 - [ ] Свежая резервная копия существует и не пустая.
