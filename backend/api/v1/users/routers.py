@@ -165,6 +165,9 @@ async def _create_login_response(
 		)
 	
 	refresh_token = await RefreshTokenService.issue(session, user.id)
+	# Коммитим до ответа: следующий запрос клиента (refresh/logout) может
+	# прийти раньше, чем dependency закроет сессию и закоммитит транзакцию.
+	await session.commit()
 	return user, refresh_token
 
 
@@ -259,6 +262,7 @@ async def refresh_token(
 		)
 	
 	user, new_refresh_token = await RefreshTokenService.rotate(session, raw_token)
+	await session.commit()
 	set_refresh_cookie(response, request, new_refresh_token)
 	return _token_response(
 		user,
@@ -291,6 +295,7 @@ async def logout(
 			)
 		# Неизвестный или уже отозванный токен игнорируется: выход идемпотентен.
 		await RefreshTokenService.revoke(session, raw_token)
+		await session.commit()
 	clear_refresh_cookie(response)
 
 
@@ -345,7 +350,7 @@ async def reset_password(
 	await UserService.consume_password_reset_token(session, user)
 	# Смена пароля отменяет все существующие сессии пользователя.
 	await RefreshTokenService.revoke_all_for_user(session, user.id)
-	await session.flush()
+	await session.commit()
 	return {"detail": "Пароль успешно изменён"}
 
 
@@ -366,6 +371,7 @@ async def verify_email(
 			code="email_verification_token_invalid",
 		)
 	await UserService.confirm_email(session, user)
+	await session.commit()
 	return {"detail": "Email успешно подтверждён"}
 
 
@@ -425,6 +431,7 @@ async def update_current_user(
 		# Смена email — чувствительное действие: завершаем все прочие сессии.
 		await RefreshTokenService.revoke_all_for_user(session, user.id)
 	
+	await session.commit()
 	return user
 
 
@@ -448,6 +455,7 @@ async def change_password(
 		data.current_password,
 		data.new_password,
 	)
+	await session.commit()
 
 
 @router.delete(
@@ -467,6 +475,7 @@ async def delete_current_user(
 			code="invalid_password",
 		)
 	await UserService.delete_user(session, current_user.id)
+	await session.commit()
 
 
 @router.delete(
