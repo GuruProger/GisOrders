@@ -3,8 +3,11 @@ from datetime import timedelta
 
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1.users.models import RefreshToken
+from api.v1.users.services import RefreshTokenService
+from core.errors import AuthenticationError
 from core.time import utcnow
 
 LOGIN_API = "/api/v1/users/login/json"
@@ -150,3 +153,58 @@ async def test_refresh_token_is_not_accepted_as_access_token(client, customer):
 		headers={"Authorization": f"Bearer {body['refresh_token']}"},
 	)
 	assert resp.status_code == 401, resp.text
+
+
+@pytest.mark.asyncio
+async def test_login_commits_refresh_token_before_responding(client, customer, monkeypatch):
+	"""Токен должен быть закоммичен до ответа, иначе следующий запрос его не видит.
+
+	Регрессия: commit происходил только в teardown зависимости после отправки
+	ответа, и немедленный `refresh` получал 401 refresh_token_invalid.
+	"""
+	commits: list[AsyncSession] = []
+	real_commit = AsyncSession.commit
+
+	async def spy_commit(self, *args, **kwargs):
+		commits.append(self)
+		return await real_commit(self, *args, **kwargs)
+
+	monkeypatch.setattr(AsyncSession, "commit", spy_commit)
+
+	resp = await client.post(
+		LOGIN_API,
+		json={"email": customer.email, "password": PASSWORD},
+		headers={"X-Refresh-Token-Delivery": "body"},
+	)
+
+	assert resp.status_code == 200, resp.text
+	assert commits, "login обязан коммитить сессию до отправки ответа"
+
+
+@pytest.mark.asyncio
+async def test_reuse_revocation_is_committed_before_rotate_raises(db, customer, monkeypatch):
+	"""Отзыв при reuse должен быть зафиксирован до исключения.
+
+	Dependency откатил бы транзакцию на исключении, поэтому `rotate` сам
+	коммитит отзыв — иначе повторное использование токена не разлогинивает
+	остальные сессии.
+	"""
+	token = await RefreshTokenService.issue(db, customer.id)
+	await db.commit()
+	_, rotated = await RefreshTokenService.rotate(db, token)
+	await db.commit()
+
+	commits: list[AsyncSession] = []
+	real_commit = AsyncSession.commit
+
+	async def spy_commit(self, *args, **kwargs):
+		commits.append(self)
+		return await real_commit(self, *args, **kwargs)
+
+	monkeypatch.setattr(AsyncSession, "commit", spy_commit)
+
+	with pytest.raises(AuthenticationError):
+		await RefreshTokenService.rotate(db, token)
+
+	assert commits, "отзыв при reuse обязан коммититься до raise"
+	assert rotated != token
