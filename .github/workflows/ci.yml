@@ -272,7 +272,7 @@ jobs:
         run: docker build --pull -t gisorders-frontend:ci frontend
 
       - name: Scan backend image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: gisorders-backend:ci
@@ -283,7 +283,7 @@ jobs:
           exit-code: '1'
 
       - name: Scan frontend image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: gisorders-frontend:ci
@@ -307,7 +307,7 @@ jobs:
 
     steps:
       - name: Scan ${{ matrix.image }} with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: ${{ matrix.image }}
