@@ -490,7 +490,8 @@ class RefreshTokenService:
 		
 		if record.revoked_at is not None:
 			await RefreshTokenService.revoke_all_for_user(session, record.user_id)
-			await session.flush()
+			# Фиксируем отзыв до исключения: dependency откатил бы транзакцию.
+			await session.commit()
 			raise AuthenticationError(
 				"Refresh-токен уже использован. Все сессии отозваны",
 				code="refresh_token_reuse",
