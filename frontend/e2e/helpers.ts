@@ -52,32 +52,46 @@ export async function apiLogin(
 ): Promise<TokenPair> {
   const response = await request.post('/api/v1/users/login/json', {
     data: { email, password: PASSWORD },
+    // Browsers receive the refresh token as an HttpOnly cookie only; specs
+    // need the raw value to seed additional contexts, so ask for body
+    // delivery explicitly.
+    headers: { 'X-Refresh-Token-Delivery': 'body' },
   })
   return readJson<TokenPair>(response)
 }
 
 /**
- * Stores the point, role mode and an optional refresh token before the app
- * boots. The point is required by the feed and avoids geolocation permissions;
- * the refresh token lets a second browser context skip the login form.
+ * Stores the point and role mode before the app boots. The point is required
+ * by the feed and avoids geolocation permissions.
+ *
+ * The refresh token is an HttpOnly cookie now, so a second browser context
+ * cannot seed it from JavaScript. When a token is provided we exchange it for
+ * a cookie through the API: `context.request` shares its cookie jar with the
+ * browser context, and the app then restores the session on `goto('/')`.
  */
 export async function seedStorage(
   target: Page | BrowserContext,
   seed: { mode: RoleMode; refreshToken?: string },
 ): Promise<void> {
   await target.addInitScript(
-    ({ mode, refreshToken, point }) => {
+    ({ mode, point }) => {
       window.localStorage.setItem('gisorders.mode', mode)
       window.localStorage.setItem('gisorders.point', JSON.stringify(point))
-      // Init scripts run on every navigation. Only seed the token on the first
-      // load, otherwise a rotated refresh token would be replaced by the
-      // already-consumed one and the next refresh would answer 401.
-      if (refreshToken && !window.localStorage.getItem('gisorders.refresh')) {
-        window.localStorage.setItem('gisorders.refresh', refreshToken)
-      }
     },
-    { mode: seed.mode, refreshToken: seed.refreshToken ?? null, point: MOSCOW_CENTER },
+    { mode: seed.mode, point: MOSCOW_CENTER },
   )
+
+  if (seed.refreshToken) {
+    const context = 'context' in target ? target.context() : target
+    const response = await context.request.post('/api/v1/users/refresh', {
+      data: { refresh_token: seed.refreshToken },
+    })
+    if (!response.ok()) {
+      throw new Error(
+        `seedStorage: refresh failed ${response.status()} ${await response.text()}`,
+      )
+    }
+  }
 }
 
 /** Logs in through the real form and waits for the authenticated feed. */
