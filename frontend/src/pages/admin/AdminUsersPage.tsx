@@ -60,12 +60,15 @@ export function AdminUsersPage() {
     try {
       if (currentlyActive) {
         await blockUser(id)
-        toast.show('Пользователь заблокирован')
       } else {
         await unblockUser(id)
-        toast.show('Пользователь разблокирован')
       }
-      refetch()
+      // Refresh before the toast so the row already shows the new status when
+      // the success message appears.
+      await refetch()
+      toast.show(
+        currentlyActive ? 'Пользователь заблокирован' : 'Пользователь разблокирован',
+      )
     } catch {
       toast.show('Не удалось изменить статус пользователя')
     } finally {
@@ -77,8 +80,8 @@ export function AdminUsersPage() {
     setPendingId(id)
     try {
       await updateUser(id, { is_admin: !currentlyAdmin })
+      await refetch()
       toast.show(`Пользователю ${!currentlyAdmin ? 'выданы' : 'сняты'} права администратора`)
-      refetch()
     } catch {
       toast.show('Не удалось изменить права пользователя')
     } finally {
@@ -90,8 +93,8 @@ export function AdminUsersPage() {
     setPendingId(id)
     try {
       await deleteUser(id)
+      await refetch()
       toast.show('Пользователь удалён')
-      refetch()
     } catch {
       toast.show('Не удалось удалить пользователя')
     } finally {
