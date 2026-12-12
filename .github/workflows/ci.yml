@@ -293,6 +293,10 @@ jobs:
           vuln-type: os,library
           exit-code: '1'
 
+  # Информационный скан апстрим-образов. Их пакеты мы не собираем и не можем
+  # пропатчить из репозитория, поэтому job не блокирует CI: результат остаётся
+  # в логах, а строгий гейт (exit-code 1) применяется к образам, которые
+  # собираем мы, в job `docker`.
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -302,7 +306,7 @@ jobs:
         image:
           - postgis/postgis:17-3.5
           - redis:7-alpine
-          - nginx:1.27-alpine
+          - nginx:1.29-alpine
           - node:22-alpine
 
     steps:
@@ -315,4 +319,4 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           vuln-type: os,library
-          exit-code: '1'
+          exit-code: '0'
