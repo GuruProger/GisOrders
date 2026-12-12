@@ -197,3 +197,33 @@ async def test_customer_can_receive_unlimited_proposals(
 	)
 	total = (await db.execute(stmt)).scalar()
 	assert total == executors_count
+
+
+@pytest.mark.asyncio
+async def test_create_proposal_commits_before_responding(
+		client, order, current_user_override, monkeypatch
+):
+	"""Отклик должен быть закоммичен до ответа.
+
+	Фронтенд сразу после POST перезапрашивает /orders/proposals/my; если commit
+	делает только dependency после отправки ответа, чтение может не увидеть
+	новый отклик и статус «Ожидает» не появится (флейк e2e).
+	"""
+	from sqlalchemy.ext.asyncio import AsyncSession
+
+	commits: list[AsyncSession] = []
+	real_commit = AsyncSession.commit
+
+	async def spy_commit(self, *args, **kwargs):
+		commits.append(self)
+		return await real_commit(self, *args, **kwargs)
+
+	monkeypatch.setattr(AsyncSession, "commit", spy_commit)
+
+	resp = await client.post(
+		PROPOSALS_API.format(order_id=order.id),
+		json=PROPOSAL_BODY,
+	)
+
+	assert resp.status_code == 200, resp.text
+	assert commits, "создание отклика обязано коммититься до отправки ответа"

@@ -54,7 +54,9 @@ async def create_order(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-	return await OrderService.create_order(session, order_data, current_user.id)
+	order = await OrderService.create_order(session, order_data, current_user.id)
+	await session.commit()
+	return order
 
 
 @router.get(
@@ -208,6 +210,7 @@ async def update_order(
 			changes={"fields": changed_fields} if changed_fields else None,
 			request=request,
 		)
+	await session.commit()
 	return order
 
 
@@ -245,6 +248,7 @@ async def close_order(
 				changes={"status": {"from": old_status, "to": order.status.value}},
 				request=request,
 			)
+		await session.commit()
 		return order
 
 
@@ -263,6 +267,7 @@ async def confirm_order_completion(
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
 		order = await OrderService.confirm_completion(session, order_id, current_user.id)
+		await session.commit()
 		return OrderConfirmResponse(
 			id=order.id,
 			status=order.status,
@@ -298,6 +303,7 @@ async def delete_order(
 			target_label=target_label,
 			request=request,
 		)
+	await session.commit()
 
 
 # Эндпоинты для предложений
@@ -314,9 +320,13 @@ async def create_proposal(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
-	return await OrderProposalService.create_proposal(
+	proposal = await OrderProposalService.create_proposal(
 		session, proposal_data, order_id, current_user.id
 	)
+	# Коммитим до ответа: фронтенд сразу перезапрашивает /proposals/my,
+	# иначе чтение может не увидеть ещё не закоммиченный отклик.
+	await session.commit()
+	return proposal
 
 
 @router.post(
@@ -356,6 +366,7 @@ async def accept_proposal(
 			changes=changes,
 			request=request,
 		)
+	await session.commit()
 	return proposal
 
 
@@ -455,6 +466,7 @@ async def update_proposal(
 			changes={"fields": changed_fields} if changed_fields else None,
 			request=request,
 		)
+	await session.commit()
 	return proposal
 
 
@@ -490,3 +502,4 @@ async def delete_proposal(
 			target_label=target_label,
 			request=request,
 		)
+	await session.commit()
