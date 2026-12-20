@@ -24,6 +24,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test('hides the Leaflet/OSM attribution bar and its flag', () => {
+  render(<MapView markers={markers} center={center} />)
+
+  expect(mapApi.containerProps?.attributionControl).toBe(false)
+  expect(mapApi.tileProps?.attribution).toBeUndefined()
+})
+
 test('recalculates its size when the container resizes', () => {
   const trigger: { callback: (() => void) | null } = { callback: null }
   const observe = vi.fn()

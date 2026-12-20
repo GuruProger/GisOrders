@@ -18,6 +18,8 @@ export const mapApi = {
   invalidateSize: vi.fn(),
   getContainer: () => document.body,
   click: null as MapClickHandler | null,
+  containerProps: null as (MockMapProps & { attributionControl?: boolean }) | null,
+  tileProps: null as { url?: string; attribution?: string } | null,
 }
 
 /** Drops handlers registered by the previous render. */
@@ -27,14 +29,22 @@ export function resetMapApi(): void {
   mapApi.fitBounds.mockClear()
   mapApi.invalidateSize.mockClear()
   mapApi.click = null
+  mapApi.containerProps = null
+  mapApi.tileProps = null
 }
 
 export interface MockMapProps {
   children?: ReactNode
   className?: string
+  attributionControl?: boolean
 }
 
-export function MapContainer({ children, className }: MockMapProps) {
+export function MapContainer({
+  children,
+  className,
+  attributionControl,
+}: MockMapProps) {
+  mapApi.containerProps = { className, attributionControl }
   return (
     <div data-testid="map-container" className={className}>
       {children}
@@ -42,7 +52,8 @@ export function MapContainer({ children, className }: MockMapProps) {
   )
 }
 
-export function TileLayer() {
+export function TileLayer(props: { url?: string; attribution?: string }) {
+  mapApi.tileProps = props
   return null
 }
 

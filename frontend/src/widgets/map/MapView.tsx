@@ -7,8 +7,6 @@ import { MarkerClusterGroup } from './MarkerClusterGroup'
 import type { MapMarker } from './markers'
 
 const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
-const ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 const DEFAULT_ZOOM = 13
 const FOCUS_ZOOM = 15
 
@@ -135,9 +133,10 @@ export function MapView({
       center={[center.lat, center.lon]}
       zoom={DEFAULT_ZOOM}
       scrollWheelZoom
+      attributionControl={false}
       className={cn('relative z-0 w-full', className)}
     >
-      <TileLayer url={TILE_URL} attribution={ATTRIBUTION} />
+      <TileLayer url={TILE_URL} />
 
       <Recenter center={center} selected={selected} />
 
