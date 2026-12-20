@@ -74,7 +74,11 @@ async def register(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 ):
 	await enforce_rate_limit(register_limiter, rate_limit_key(request, "register"))
-	return await UserService.create_user(session, user_data)
+	user = await UserService.create_user(session, user_data)
+	# Коммитим до ответа: иначе немедленный вход/повторная регистрация
+	# могут прийти раньше, чем dependency закроет сессию.
+	await session.commit()
+	return user
 
 
 def _token_response(
@@ -322,6 +326,7 @@ async def forgot_password(
 	if user:
 		token = await UserService.create_password_reset_token(session, user)
 		RefreshTokenService.send_password_reset_email(str(data.email), token)
+		await session.commit()
 	return ForgotPasswordResponse(
 		detail="Если email существует, инструкции по сбросу пароля отправлены на указанный адрес"
 	)
