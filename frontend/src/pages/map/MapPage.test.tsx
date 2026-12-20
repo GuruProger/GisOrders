@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import type { Order } from '@/api/types'
@@ -287,4 +287,65 @@ test('selecting a marker scrolls the card ribbon to its card', async () => {
   expect(scrollIntoView).toHaveBeenCalledWith(
     expect.objectContaining({ inline: 'center', block: 'nearest' }),
   )
+})
+
+test('responds to an order directly from the map and shows a chat toast', async () => {
+  setRoleMode('executor')
+  let posted = 0
+  server.use(
+    http.get('/api/v1/orders/available', () =>
+      HttpResponse.json([order], { headers: { 'X-Total-Count': '1' } }),
+    ),
+    http.post('/api/v1/orders/1/proposals', async ({ request }) => {
+      posted += 1
+      const body = (await request.json()) as { proposed_price: number }
+      return HttpResponse.json({
+        id: 40,
+        proposed_price: body.proposed_price,
+        message: null,
+        created_at: '2026-12-20T10:00:00Z',
+        order_id: 1,
+        executor_id: 3,
+        status: 'pending',
+      })
+    }),
+  )
+
+  render(<MapPage />, { wrapper: TestProviders })
+
+  await screen.findByText('Спилить сухое дерево')
+  await userEvent.click(screen.getByRole('button', { name: 'Откликнуться' }))
+
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByText('Спилить сухое дерево')).toBeInTheDocument()
+  await userEvent.type(within(dialog).getByLabelText('Ваша цена'), '2500')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Откликнуться' }))
+
+  await vi.waitFor(() => expect(posted).toBe(1))
+  expect(await screen.findByText('Отклик отправлен')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Перейти в чат' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+test('map response dialog asks customer-mode visitors to switch to executor', async () => {
+  server.use(
+    http.get('/api/v1/orders/available', () =>
+      HttpResponse.json([order], { headers: { 'X-Total-Count': '1' } }),
+    ),
+  )
+
+  render(<MapPage />, { wrapper: TestProviders })
+
+  await screen.findByText('Спилить сухое дерево')
+  await userEvent.click(screen.getByRole('button', { name: 'Откликнуться' }))
+
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByText(/режиме заказчика/)).toBeInTheDocument()
+  expect(within(dialog).queryByLabelText('Ваша цена')).not.toBeInTheDocument()
+
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: 'Перейти в режим исполнителя' }),
+  )
+
+  expect(within(dialog).getByLabelText('Ваша цена')).toBeInTheDocument()
 })

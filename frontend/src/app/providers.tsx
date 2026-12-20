@@ -15,13 +15,24 @@ import { useSession } from '@/features/auth/session'
 import { subscribePush, unsubscribePush } from '@/features/auth/api'
 import { VAPID_PUBLIC_KEY } from '@/shared/config/env'
 
+export interface ToastAction {
+  label: string
+  onClick(): void
+}
+
+export interface ToastOptions {
+  durationMs?: number
+  action?: ToastAction
+}
+
 interface ToastEntry {
   id: number
   message: string
+  action?: ToastAction
 }
 
 interface ToastContextValue {
-  show: (message: string) => void
+  show: (message: string, options?: ToastOptions) => void
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null)
@@ -37,14 +48,34 @@ const TOAST_TTL_MS = 4_000
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastEntry[]>([])
   const nextId = useRef(0)
+  const timers = useRef(new Map<number, number>())
 
-  const show = useCallback((message: string) => {
+  useEffect(
+    () => () => {
+      for (const timer of timers.current.values()) window.clearTimeout(timer)
+      timers.current.clear()
+    },
+    [],
+  )
+
+  const dismiss = useCallback((id: number) => {
+    const timer = timers.current.get(id)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      timers.current.delete(id)
+    }
+    setToasts((current) => current.filter((toast) => toast.id !== id))
+  }, [])
+
+  const show = useCallback((message: string, options?: ToastOptions) => {
     nextId.current += 1
     const id = nextId.current
-    setToasts((current) => [...current, { id, message }])
-    window.setTimeout(() => {
+    setToasts((current) => [...current, { id, message, action: options?.action }])
+    const timer = window.setTimeout(() => {
+      timers.current.delete(id)
       setToasts((current) => current.filter((toast) => toast.id !== id))
-    }, TOAST_TTL_MS)
+    }, options?.durationMs ?? TOAST_TTL_MS)
+    timers.current.set(id, timer)
   }, [])
 
   const value = useMemo(() => ({ show }), [show])
@@ -58,12 +89,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex flex-col items-center gap-2 px-4 lg:bottom-6"
       >
         {toasts.map((toast) => (
-          <p
+          <div
             key={toast.id}
-            className="w-full max-w-md rounded-xl bg-forest-800 px-4 py-3 text-sm text-white shadow-lg"
+            className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-xl bg-forest-800 px-4 py-3 text-sm text-white shadow-lg"
           >
-            {toast.message}
-          </p>
+            <span className="min-w-0 flex-1">{toast.message}</span>
+            {toast.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  toast.action?.onClick()
+                  dismiss(toast.id)
+                }}
+                className="shrink-0 rounded-lg px-2 py-1 font-semibold text-mint-300 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
+              >
+                {toast.action.label}
+              </button>
+            )}
+          </div>
         ))}
       </div>
     </ToastContext.Provider>

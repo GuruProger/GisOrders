@@ -64,7 +64,11 @@ export function ProposalForm({ orderId, maxPrice = null, onCreated }: ProposalFo
       <Field
         label="Ваша цена"
         htmlFor="proposal-price"
-        hint={maxPrice !== null ? `Вилка заказчика: до ${formatMoney(maxPrice)}` : undefined}
+        hint={
+          maxPrice !== null
+            ? `Заказчик готов заплатить до ${formatMoney(maxPrice)}`
+            : undefined
+        }
         error={errors.price?.message}
       >
         <Input id="proposal-price" type="number" inputMode="decimal" min="1" step="1" {...register('price')} />

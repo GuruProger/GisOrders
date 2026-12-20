@@ -4,6 +4,7 @@ import { distanceKm, formatDistance, type Point } from '@/entities/order/lib/dis
 import { cn } from '@/shared/lib/cn'
 import { formatDeadline, formatMoney } from '@/shared/lib/format'
 import { plural } from '@/shared/lib/plural'
+import { Button } from '@/shared/ui/Button'
 import { Card } from '@/shared/ui/Card'
 
 export interface OrderCardProps {
@@ -11,6 +12,8 @@ export interface OrderCardProps {
   userPoint: Point
   onClick?: () => void
   selected?: boolean
+  /** Optional response action shown beside the card (used on the map screen). */
+  onRespond?: () => void
 }
 
 const PROPOSAL_FORMS: [string, string, string] = ['отклик', 'отклика', 'откликов']
@@ -34,7 +37,7 @@ function TreeGlyph() {
 }
 
 /** Feed list item: title, distance/deadline/species, status, price, proposals. */
-export function OrderCard({ order, userPoint, onClick, selected = false }: OrderCardProps) {
+export function OrderCard({ order, userPoint, onClick, selected = false, onRespond }: OrderCardProps) {
   const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
 
   const photo = order.photos?.[0]
@@ -104,6 +107,13 @@ export function OrderCard({ order, userPoint, onClick, selected = false }: Order
           </button>
         ) : (
           <div className="p-4">{content}</div>
+        )}
+        {onRespond && (
+          <div className="flex justify-end px-4 pb-4">
+            <Button size="sm" onClick={onRespond}>
+              Откликнуться
+            </Button>
+          </div>
         )}
       </Card>
     </div>

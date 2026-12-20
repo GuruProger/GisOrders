@@ -3,8 +3,10 @@ import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { fetchAvailableOrders } from '@/api/orders'
 import { qk } from '@/api/queryKeys'
-import type { FeedFilters } from '@/api/types'
+import type { FeedFilters, Order } from '@/api/types'
 import type { Point } from '@/entities/order/lib/distance'
+import { ProposalDialog } from '@/features/create-proposal/ProposalDialog'
+import { useProposalCreatedToast } from '@/features/create-proposal/useProposalCreatedToast'
 import { DEFAULT_FILTERS, nextRadius, parseFilters, RADIUS_STEPS, toSearchParams } from '@/features/filters/model'
 import { useRoleMode } from '@/features/switch-role/model'
 import { requestGeolocation, useUserPoint } from '@/features/user-point/model'
@@ -57,9 +59,11 @@ export function MapPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [point, setPoint] = useUserPoint()
   const [mode] = useRoleMode()
+  const notifyProposalCreated = useProposalCreatedToast()
   const [draft, setDraft] = useState<Point | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [highlightId, setHighlightId] = useState<number | null>(null)
+  const [respondOrder, setRespondOrder] = useState<Order | null>(null)
   const [locating, setLocating] = useState(false)
   const [locateError, setLocateError] = useState<string | null>(null)
   const locatingRef = useRef(false)
@@ -291,6 +295,7 @@ export function MapPage() {
                       setSelectedId(order.id)
                       setHighlightId(order.id)
                     }}
+                    onRespond={() => setRespondOrder(order)}
                   />
                 </div>
               ))}
@@ -298,6 +303,15 @@ export function MapPage() {
           </div>
         )}
       </div>
+
+      <ProposalDialog
+        order={respondOrder}
+        onClose={() => setRespondOrder(null)}
+        onCreated={(orderId) => {
+          setRespondOrder(null)
+          notifyProposalCreated(orderId)
+        }}
+      />
     </section>
   )
 }

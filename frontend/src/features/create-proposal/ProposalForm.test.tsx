@@ -36,6 +36,11 @@ afterEach(() => server.resetHandlers())
 
 afterAll(() => server.close())
 
+test('shows the customer budget hint without jargon', () => {
+  renderForm()
+  expect(screen.getByText('Заказчик готов заплатить до 3 500 ₽')).toBeInTheDocument()
+})
+
 test('rejects zero price before sending', async () => {
   let posts = 0
   server.use(

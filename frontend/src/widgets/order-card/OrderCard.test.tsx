@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { OrderCard } from './OrderCard'
 
 const baseOrder = {
@@ -45,4 +46,19 @@ test('zero proposals are shown as new order', () => {
 test('missing photos do not break the card', () => {
   render(<OrderCard order={{ ...baseOrder, photos: ['/media/missing.jpg'] }} userPoint={{ lat: 55.7558, lon: 37.6173 }} />)
   expect(screen.getByRole('listitem')).toBeInTheDocument()
+})
+
+test('optional response action is rendered as a separate button', async () => {
+  const onRespond = vi.fn()
+  render(
+    <OrderCard
+      order={baseOrder}
+      userPoint={{ lat: 55.7558, lon: 37.6173 }}
+      onClick={vi.fn()}
+      onRespond={onRespond}
+    />,
+  )
+
+  await userEvent.click(screen.getByRole('button', { name: 'Откликнуться' }))
+  expect(onRespond).toHaveBeenCalledTimes(1)
 })

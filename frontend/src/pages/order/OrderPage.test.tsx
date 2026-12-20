@@ -73,6 +73,7 @@ function renderOrder() {
         <Route path="/" element={<p>Лента</p>} />
         <Route path="/my/orders" element={<p>Мои заказы</p>} />
         <Route path="/chats" element={<p>Чаты</p>} />
+        <Route path="/chats/:id" element={<p>Чат</p>} />
       </Routes>
     </TestProviders>,
   )
@@ -121,7 +122,7 @@ test('other user open order shows respond action in executor mode', async () => 
 
   expect(await screen.findByRole('button', { name: 'Откликнуться' })).toBeInTheDocument()
   expect(screen.getByLabelText('Ваша цена')).toBeInTheDocument()
-  expect(screen.getByText('Вилка заказчика: до 3 500 ₽')).toBeInTheDocument()
+  expect(screen.getByText('Заказчик готов заплатить до 3 500 ₽')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Редактировать' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Закрыть заказ' })).not.toBeInTheDocument()
 })
@@ -167,6 +168,47 @@ test('executor creates a proposal and the form swaps to the status card', async 
   expect(screen.queryByLabelText('Ваша цена')).not.toBeInTheDocument()
   // The detail query is invalidated and refreshed instead of reloading the page.
   expect(detailFetches).toBeGreaterThan(fetchesBefore)
+
+  expect(await screen.findByText('Отклик отправлен')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Перейти в чат' })).toBeInTheDocument()
+})
+
+test('the post-proposal toast action opens the chat for the order', async () => {
+  serveOrder({ ...order, customer_id: 99 })
+  server.use(
+    http.get('/api/v1/orders/proposals/my', () => HttpResponse.json([])),
+    http.post('/api/v1/orders/1/proposals', () =>
+      HttpResponse.json({ ...myPendingProposal, order: undefined }),
+    ),
+    http.get('/api/v1/chats/my', () =>
+      HttpResponse.json([
+        {
+          id: 77,
+          order_id: 1,
+          customer_id: 99,
+          executor_id: user.id,
+          proposal_id: 30,
+          is_active: true,
+          created_at: '2026-10-31T12:00:00Z',
+          updated_at: '2026-10-31T12:00:00Z',
+          last_message: null,
+          unread_count: 0,
+        },
+      ]),
+    ),
+  )
+  setRoleMode('executor')
+
+  renderOrder()
+
+  await screen.findByRole('button', { name: 'Откликнуться' })
+  await userEvent.type(screen.getByLabelText('Ваша цена'), '2800')
+  await userEvent.click(screen.getByRole('button', { name: 'Откликнуться' }))
+
+  const action = await screen.findByRole('button', { name: 'Перейти в чат' })
+  await userEvent.click(action)
+
+  expect(await screen.findByText('Чат')).toBeInTheDocument()
 })
 
 test('executor sees own pending proposal and can withdraw it', async () => {

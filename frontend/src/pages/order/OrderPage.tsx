@@ -8,6 +8,7 @@ import { qk } from '@/api/queryKeys'
 import type { Order } from '@/api/types'
 import { ProposalList } from '@/features/accept-proposal/ProposalList'
 import { ProposalForm } from '@/features/create-proposal/ProposalForm'
+import { useProposalCreatedToast } from '@/features/create-proposal/useProposalCreatedToast'
 import { useToast } from '@/app/providers'
 import { useSession } from '@/features/auth/session'
 import { useRoleMode } from '@/features/switch-role/model'
@@ -64,6 +65,7 @@ export function OrderPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const notifyProposalCreated = useProposalCreatedToast()
   const user = useSession((state) => state.user)
   const [mode, setMode] = useRoleMode()
   const [dialog, setDialog] = useState<DialogKind>(null)
@@ -411,7 +413,11 @@ export function OrderPage() {
           ) : (
             <div className="flex flex-col gap-3">
               <h2 className="text-lg font-semibold text-forest-900">Откликнуться</h2>
-              <ProposalForm orderId={order.id} maxPrice={order.max_price} />
+              <ProposalForm
+                orderId={order.id}
+                maxPrice={order.max_price}
+                onCreated={() => notifyProposalCreated(order.id)}
+              />
             </div>
           )}
         </Card>
