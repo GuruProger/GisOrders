@@ -1,9 +1,37 @@
+import base64
+
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic import ValidationError
 
 from core.config import Settings, api_doc_urls
 
 DB_URL = "postgresql+asyncpg://user:password@localhost:5432/test"
+
+
+def _b64(raw: bytes) -> str:
+	return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _vapid_key_pair() -> tuple[str, str]:
+	"""Возвращает (public, private) base64url-ключи P-256 в формате VAPID."""
+	private_key = ec.generate_private_key(ec.SECP256R1())
+	private_bytes = private_key.private_numbers().private_value.to_bytes(32, "big")
+	numbers = private_key.public_key().public_numbers()
+	public_bytes = (
+		b"\x04"
+		+ numbers.x.to_bytes(32, "big")
+		+ numbers.y.to_bytes(32, "big")
+	)
+	return _b64(public_bytes), _b64(private_bytes)
+
+
+def _base_settings(**overrides) -> Settings:
+	return Settings(
+		DB_URL=DB_URL,
+		JWT_SECRET_KEY="x" * 32,
+		**overrides,
+	)
 
 
 @pytest.mark.parametrize("secret", [
@@ -60,6 +88,7 @@ def test_push_settings_defaults():
 	assert settings.push_timeout_seconds == 5.0
 	assert settings.push_max_subscriptions_per_user == 10
 	assert "fcm.googleapis.com" in settings.push_allowed_hosts
+	assert "*.google.com" in settings.push_allowed_hosts
 
 
 @pytest.mark.parametrize("timeout", [0, -1, 30.1])
@@ -216,3 +245,105 @@ def test_app_wires_doc_urls_from_settings():
 	assert main.app.docs_url == urls["docs_url"]
 	assert main.app.redoc_url == urls["redoc_url"]
 	assert main.app.openapi_url == urls["openapi_url"]
+
+
+def test_vapid_keys_are_optional():
+	settings = _base_settings(VAPID_PUBLIC_KEY=None, VAPID_PRIVATE_KEY=None)
+	assert settings.vapid_public_key is None
+	assert settings.vapid_private_key is None
+
+
+def test_vapid_key_pair_is_accepted():
+	public_key, private_key = _vapid_key_pair()
+	settings = _base_settings(
+		VAPID_PUBLIC_KEY=public_key,
+		VAPID_PRIVATE_KEY=private_key,
+	)
+	assert settings.vapid_public_key == public_key
+	assert settings.vapid_private_key == private_key
+
+
+@pytest.mark.parametrize(
+	"overrides",
+	[
+		{"VAPID_PUBLIC_KEY": None},
+		{"VAPID_PRIVATE_KEY": None},
+	],
+)
+def test_vapid_requires_both_keys(overrides):
+	public_key, private_key = _vapid_key_pair()
+	values = {
+		"VAPID_PUBLIC_KEY": public_key,
+		"VAPID_PRIVATE_KEY": private_key,
+		**overrides,
+	}
+	with pytest.raises(ValidationError):
+		_base_settings(**values)
+
+
+@pytest.mark.parametrize(
+	"public_key,private_key",
+	[("", ""), ("   ", "\n"), (None, "")],
+)
+def test_vapid_empty_strings_mean_keys_are_not_set(public_key, private_key):
+	settings = _base_settings(
+		VAPID_PUBLIC_KEY=public_key,
+		VAPID_PRIVATE_KEY=private_key,
+	)
+	assert settings.vapid_public_key is None
+	assert settings.vapid_private_key is None
+
+
+def test_vapid_mismatched_key_pair_is_rejected():
+	first_public, first_private = _vapid_key_pair()
+	second_public, second_private = _vapid_key_pair()
+	with pytest.raises(ValidationError):
+		_base_settings(
+			VAPID_PUBLIC_KEY=first_public,
+			VAPID_PRIVATE_KEY=second_private,
+		)
+	with pytest.raises(ValidationError):
+		_base_settings(
+			VAPID_PUBLIC_KEY=second_public,
+			VAPID_PRIVATE_KEY=first_private,
+		)
+
+
+@pytest.mark.parametrize(
+	"subject",
+	["admin@example.com", "http://example.com", "", "tel:+70000000000"],
+)
+def test_vapid_subject_must_be_mailto_or_https(subject):
+	with pytest.raises(ValidationError):
+		_base_settings(VAPID_SUBJECT=subject)
+
+
+@pytest.mark.parametrize(
+	"subject",
+	[
+		"mailto:admin@gisorders.local",
+		"https://gisorders.example.com",
+	],
+)
+def test_vapid_subject_accepts_mailto_and_https(subject):
+	settings = _base_settings(VAPID_SUBJECT=subject)
+	assert settings.vapid_subject == subject
+
+
+def test_vapid_key_must_be_base64url_p256():
+	public_key, private_key = _vapid_key_pair()
+	with pytest.raises(ValidationError):
+		_base_settings(
+			VAPID_PUBLIC_KEY=public_key,
+			VAPID_PRIVATE_KEY="not-base64!",
+		)
+	with pytest.raises(ValidationError):
+		_base_settings(
+			VAPID_PUBLIC_KEY=_b64(b"\x04" + b"\x00" * 63),
+			VAPID_PRIVATE_KEY=private_key,
+		)
+	with pytest.raises(ValidationError):
+		_base_settings(
+			VAPID_PUBLIC_KEY=_b64(b"\x04" + b"\x01" * 63),
+			VAPID_PRIVATE_KEY=_b64(b"\x00" * 31),
+		)

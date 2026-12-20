@@ -16,8 +16,17 @@ SPA на React 19, Vite и TypeScript. Приложение работает с 
 ```bash
 cd frontend
 pnpm install --frozen-lockfile
-cp .env.example .env   # при необходимости: VITE_API_BASE_URL, VITE_FEATURE_SEARCH, VITE_WS_URL
+cp .env.example .env.local   # при необходимости: VITE_API_BASE_URL, VITE_FEATURE_SEARCH, VITE_WS_URL, VITE_VAPID_PUBLIC_KEY
 ```
+
+Для Web Push (автопоиск) нужен `VITE_VAPID_PUBLIC_KEY` — тот же публичный
+ключ, что `VAPID_PUBLIC_KEY` бэкенда (из пары с `VAPID_PRIVATE_KEY`).
+Сгенерировать пару: `cd ../backend && uv run python scripts/generate_vapid_keys.py`.
+Локально положите ключ в `frontend/.env.local` (в Git и Docker-образ не
+попадает); для production-сборки `docker-compose.prod.yml` передаёт его как
+build-arg из корневого `.env`. Без ключа включение push недоступно и UI
+показывает «Уведомления не настроены». После смены ключа фронтенд нужно
+пересобрать.
 
 ## Разработка
 
@@ -59,10 +68,22 @@ pnpm e2e
 | `close-order.spec.ts` | закрытие заказа заказчиком через диалог подтверждения |
 | `password-reset.spec.ts` | запрос сброса пароля через форму |
 | `admin-users.spec.ts` | модерация пользователя в админ-панели и запрет доступа для не-администратора |
+| `auto-search-push.spec.ts` | включение автопоиска исполнителем и регистрация push-подписки в мокнутом Push API (только Chromium) |
 
 Тесты запускаются в двух проектах: `desktop-chrome` (Chromium) и
 `mobile-safari` (эмуляция iPhone 13 в WebKit). Один worker выбран специально:
 это не превышает лимит попыток входа и дневной лимит откликов на бэкенде.
+
+В `auto-search-push.spec.ts` браузерный Push API не используется по-настоящему:
+`page.addInitScript` до входа подменяет `Notification.requestPermission`
+(возвращает `granted`), `navigator.serviceWorker.register`,
+`pushManager.getSubscription`/`subscribe` и `getKey`; подписка получает
+стабильный endpoint на разрешённом хосте `fcm.googleapis.com`, поэтому
+автоматическая регистрация при входе и клик по переключателю не создают две
+разные подписки. В WebKit подменить Push API для проверки не удаётся, поэтому
+сценарий там пропускается (`test.skip`). Для запуска Vite в
+`playwright.config.ts` подставляется тестовый `VITE_VAPID_PUBLIC_KEY`, если
+переменная не задана в окружении (в CI она задаётся явно).
 
 Playwright сам запускает `pnpm dev`, если сервер ещё не работает, и
 переиспользует уже запущенный (`reuseExistingServer`). Перед запуском должны
@@ -106,8 +127,9 @@ E2E-тесты создают собственные заказы с уника�
 Исключение — неудачный прогон: созданные данные могут остаться, их можно
 удалить через «Мои заказы» или API.
 
-Полный набор (14 тестов: 7 сценариев × 2 проекта) выполняет больше десяти
-входов за минуту и регистрирует одноразовых пользователей, поэтому для
+Полный набор (16 тестов: 8 сценариев × 2 проекта; сценарий автопоиска в
+WebKit пропускается, поэтому фактически выполняется 15) выполняет больше
+десяти входов за минуту и регистрирует одноразовых пользователей, поэтому для
 локального прогона поднимите бэкенд с поднятыми лимитами, как это делает CI:
 
 ```bash

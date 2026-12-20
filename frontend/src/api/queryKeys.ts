@@ -35,6 +35,7 @@ export const qk = {
   users: {
     detail: (id: number) => ['users', 'detail', id] as const,
     list: (filters?: UserListFilters) => ['users', 'list', filters] as const,
+    autoSearch: () => ['users', 'auto-search'] as const,
   },
   admin: {
     stats: () => ['admin', 'stats'] as const,

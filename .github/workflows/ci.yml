@@ -87,6 +87,23 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
+      - name: Check VAPID key generator
+        run: |
+          set -euo pipefail
+          output=$(uv run python scripts/generate_vapid_keys.py)
+          for key in VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VITE_VAPID_PUBLIC_KEY; do
+            if ! grep -q "^${key}=." <<<"$output"; then
+              echo "generate_vapid_keys.py did not print ${key}" >&2
+              exit 1
+            fi
+          done
+          public=$(grep '^VAPID_PUBLIC_KEY=' <<<"$output" | cut -d= -f2-)
+          vite_public=$(grep '^VITE_VAPID_PUBLIC_KEY=' <<<"$output" | cut -d= -f2-)
+          if [ "$public" != "$vite_public" ]; then
+            echo "VITE_VAPID_PUBLIC_KEY must equal VAPID_PUBLIC_KEY" >&2
+            exit 1
+          fi
+
       - name: Run tests
         run: |
           set -o pipefail
@@ -165,6 +182,10 @@ jobs:
       E2E_API_URL: http://127.0.0.1:8000
       E2E_BASE_URL: http://127.0.0.1:5173
       CI: true
+      # Dummy base64url-encoded 65-byte VAPID public key so the auto-search
+      # scenario sees push notifications as configured; the Push API itself is
+      # mocked in the spec and no real push is sent.
+      VITE_VAPID_PUBLIC_KEY: BIdPyhrkrZ-X2FIP2CajMoOFKM3MItNQdyzv3weyGAN6AiRksvkLs-P8467GnCMmvmeLFAMLW1VWhY1Pghglt7I
       # The suite signs in more than the default 10 times per minute and calls
       # forgot-password twice (5 tests × 2 projects). Rate limiting is covered
       # by backend unit tests, so the e2e backend runs with high limits instead
@@ -269,7 +290,13 @@ jobs:
         run: docker build --pull -f backend/Dockerfile.prod -t gisorders-backend:ci backend
 
       - name: Build frontend image
-        run: docker build --pull -t gisorders-frontend:ci frontend
+        run: |
+          docker build --pull \
+            --build-arg VITE_VAPID_PUBLIC_KEY=BIdPyhrkrZ-X2FIP2CajMoOFKM3MItNQdyzv3weyGAN6AiRksvkLs-P8467GnCMmvmeLFAMLW1VWhY1Pghglt7I \
+            -t gisorders-frontend:ci frontend
+
+      - name: Verify push service worker in frontend image
+        run: docker run --rm --entrypoint sh gisorders-frontend:ci -c 'test -s /usr/share/nginx/html/push-sw.js'
 
       - name: Scan backend image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0

@@ -7,6 +7,7 @@
   а недействительные подписки удаляются.
 """
 
+import asyncio
 import base64
 import json
 import os
@@ -143,7 +144,11 @@ async def test_notify_user_uses_to_thread_and_webpush(db, customer, monkeypatch)
 	monkeypatch.setattr(
 		user_services,
 		"asyncio",
-		SimpleNamespace(to_thread=fake_to_thread),
+		SimpleNamespace(
+			to_thread=fake_to_thread,
+			gather=asyncio.gather,
+			Semaphore=asyncio.Semaphore,
+		),
 	)
 
 	subscription = PushSubscription(
@@ -218,3 +223,150 @@ async def test_notify_user_removes_gone_subscription(db, customer, monkeypatch):
 		await db.execute(select(PushSubscription).where(PushSubscription.user_id == customer.id))
 	).scalars().all()
 	assert remaining == []
+
+
+@pytest.mark.parametrize("status_code", [400, 404, 410, 413])
+@pytest.mark.asyncio
+async def test_notify_user_removes_invalid_subscription(
+	db, customer, monkeypatch, status_code
+):
+	"""HTTP 400/404/410/413 — постоянная ошибка: подписка удаляется."""
+	def fake_webpush(**kwargs):
+		raise WebPushException(
+			f"HTTP {status_code}",
+			response=SimpleNamespace(status_code=status_code),
+		)
+
+	monkeypatch.setattr(user_services, "webpush", fake_webpush)
+	monkeypatch.setattr(user_services.settings, "vapid_private_key", "test-private")
+	monkeypatch.setattr(user_services.settings, "vapid_public_key", "test-public")
+
+	subscription = PushSubscription(
+		user_id=customer.id,
+		endpoint=CUSTOMER_ENDPOINT,
+		p256dh_key=_b64(b"\x04" + os.urandom(64)),
+		auth_key=_b64(os.urandom(16)),
+	)
+	db.add(subscription)
+	await db.flush()
+
+	await PushSubscriptionService.notify_user(db, customer.id, {"type": "test"})
+	await db.flush()
+
+	remaining = (
+		await db.execute(select(PushSubscription).where(PushSubscription.user_id == customer.id))
+	).scalars().all()
+	assert remaining == []
+
+
+@pytest.mark.parametrize("status_code", [401, 403, 429, 500, 503])
+@pytest.mark.asyncio
+async def test_notify_user_keeps_temporarily_failed_subscription(
+	db, customer, monkeypatch, status_code
+):
+	"""Временные ошибки (401/403/429/5xx) не удаляют подписку."""
+	def fake_webpush(**kwargs):
+		raise WebPushException(
+			f"HTTP {status_code}",
+			response=SimpleNamespace(status_code=status_code),
+		)
+
+	monkeypatch.setattr(user_services, "webpush", fake_webpush)
+	monkeypatch.setattr(user_services.settings, "vapid_private_key", "test-private")
+	monkeypatch.setattr(user_services.settings, "vapid_public_key", "test-public")
+
+	subscription = PushSubscription(
+		user_id=customer.id,
+		endpoint=CUSTOMER_ENDPOINT,
+		p256dh_key=_b64(b"\x04" + os.urandom(64)),
+		auth_key=_b64(os.urandom(16)),
+	)
+	db.add(subscription)
+	await db.flush()
+
+	await PushSubscriptionService.notify_user(db, customer.id, {"type": "test"})
+	await db.flush()
+
+	remaining = (
+		await db.execute(select(PushSubscription).where(PushSubscription.user_id == customer.id))
+	).scalars().all()
+	assert [row.endpoint for row in remaining] == [CUSTOMER_ENDPOINT]
+
+
+@pytest.mark.asyncio
+async def test_failing_device_does_not_block_other_devices(db, customer, monkeypatch):
+	"""Сбой одной подписки не мешает доставке на остальные устройства пользователя."""
+	good_endpoint = "https://fcm.googleapis.com/fcm/send/good-device"
+	bad_endpoint = "https://fcm.googleapis.com/fcm/send/bad-device"
+	delivered: list[str] = []
+
+	def fake_webpush(**kwargs):
+		endpoint = kwargs["subscription_info"]["endpoint"]
+		if endpoint == bad_endpoint:
+			raise WebPushException("boom", response=SimpleNamespace(status_code=500))
+		delivered.append(endpoint)
+
+	monkeypatch.setattr(user_services, "webpush", fake_webpush)
+	monkeypatch.setattr(user_services.settings, "vapid_private_key", "test-private")
+	monkeypatch.setattr(user_services.settings, "vapid_public_key", "test-public")
+
+	for endpoint in (bad_endpoint, good_endpoint):
+		db.add(
+			PushSubscription(
+				user_id=customer.id,
+				endpoint=endpoint,
+				p256dh_key=_b64(b"\x04" + os.urandom(64)),
+				auth_key=_b64(os.urandom(16)),
+			)
+		)
+	await db.flush()
+
+	await PushSubscriptionService.notify_user(db, customer.id, {"type": "test"})
+	await db.flush()
+
+	assert delivered == [good_endpoint]
+	remaining = (
+		await db.execute(select(PushSubscription).where(PushSubscription.user_id == customer.id))
+	).scalars().all()
+	# Временно упавшее устройство сохраняется, доставленное — тоже.
+	assert {row.endpoint for row in remaining} == {bad_endpoint, good_endpoint}
+
+
+@pytest.mark.asyncio
+async def test_notify_users_delivers_concurrently_across_users(db, customer, executor, monkeypatch):
+	"""Push разным пользователям уходит параллельно, а не по очереди."""
+	import threading
+
+	barrier = threading.Barrier(2, timeout=5)
+	errors: list[BaseException] = []
+
+	def fake_webpush(**kwargs):
+		try:
+			barrier.wait()
+		except BaseException as exc:  # noqa: BLE001
+			errors.append(exc)
+
+	monkeypatch.setattr(user_services, "webpush", fake_webpush)
+	monkeypatch.setattr(user_services.settings, "vapid_private_key", "test-private")
+	monkeypatch.setattr(user_services.settings, "vapid_public_key", "test-public")
+
+	for user_id, endpoint in (
+		(customer.id, CUSTOMER_ENDPOINT),
+		(executor.id, EXECUTOR_ENDPOINT),
+	):
+		db.add(
+			PushSubscription(
+				user_id=user_id,
+				endpoint=endpoint,
+				p256dh_key=_b64(b"\x04" + os.urandom(64)),
+				auth_key=_b64(os.urandom(16)),
+			)
+		)
+	await db.flush()
+
+	notified = await PushSubscriptionService.notify_users(
+		db, [customer.id, executor.id], {"type": "test"}
+	)
+
+	assert notified == 2
+	assert errors == []

@@ -1,6 +1,9 @@
+import base64
+import binascii
 from functools import lru_cache
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic import Field, PostgresDsn, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -18,6 +21,41 @@ INSECURE_JWT_SECRETS = {
 	"change-me-use-a-random-64-character-secret-value",
 }
 MIN_JWT_SECRET_LENGTH = 32
+
+# VAPID (Web Push): subject и ключи P-256 в base64url без padding.
+VAPID_SUBJECT_PREFIXES = ("mailto:", "https://")
+VAPID_PRIVATE_KEY_BYTES = 32
+VAPID_PUBLIC_KEY_BYTES = 65
+VAPID_PUBLIC_KEY_PREFIX = b"\x04"
+
+
+def _decode_base64url(value: str, field_name: str) -> bytes:
+	"""Декодирует base64url (padding необязателен) или объясняет ошибку."""
+	padded = value + "=" * (-len(value) % 4)
+	try:
+		return base64.b64decode(
+			padded.encode("ascii"),
+			altchars=b"-_",
+			validate=True,
+		)
+	except (binascii.Error, ValueError, UnicodeEncodeError) as exc:
+		raise ValueError(f"{field_name} должен быть корректным base64url") from exc
+
+
+def _derive_vapid_public_key(private_bytes: bytes) -> bytes:
+	"""Выводит несжатый P-256 public key (0x04 || X || Y) из приватного ключа."""
+	private_value = int.from_bytes(private_bytes, "big")
+	try:
+		private_key = ec.derive_private_key(private_value, ec.SECP256R1())
+	except ValueError as exc:
+		raise ValueError("VAPID_PRIVATE_KEY не является корректным ключом P-256") from exc
+	numbers = private_key.public_key().public_numbers()
+	return (
+		VAPID_PUBLIC_KEY_PREFIX
+		+ numbers.x.to_bytes(32, "big")
+		+ numbers.y.to_bytes(32, "big")
+	)
+
 
 
 class Settings(BaseSettings):
@@ -139,6 +177,25 @@ class Settings(BaseSettings):
 	vapid_private_key: str | None = Field(default=None, alias="VAPID_PRIVATE_KEY")
 	vapid_subject: str = Field(default="mailto:admin@gisorders.local", alias="VAPID_SUBJECT")
 	
+	@field_validator("vapid_public_key", "vapid_private_key", mode="before")
+	@classmethod
+	def normalize_vapid_key(cls, value: object) -> object:
+		"""Пустая строка в окружении означает «ключ не задан», а не ключ из пробелов."""
+		if isinstance(value, str):
+			stripped = value.strip()
+			return stripped or None
+		return value
+
+	@field_validator("vapid_subject")
+	@classmethod
+	def validate_vapid_subject(cls, value: str) -> str:
+		normalized = value.strip()
+		if not normalized.startswith(VAPID_SUBJECT_PREFIXES):
+			raise ValueError(
+				"VAPID_SUBJECT должен начинаться с mailto: или https://"
+			)
+		return normalized
+
 	# Web Push: таймаут доставки и лимит подписок на пользователя.
 	push_timeout_seconds: float = Field(default=5.0, alias="PUSH_TIMEOUT_SECONDS")
 	push_max_subscriptions_per_user: int = Field(
@@ -149,6 +206,7 @@ class Settings(BaseSettings):
 	push_allowed_hosts: list[str] = Field(
 		default_factory=lambda: [
 			"fcm.googleapis.com",
+			"*.google.com",
 			"updates.push.services.mozilla.com",
 			"*.push.apple.com",
 			"web.push.apple.com",
@@ -173,10 +231,31 @@ class Settings(BaseSettings):
 	
 	@model_validator(mode="after")
 	def validate_vapid_keys(self) -> "Settings":
-		if (self.vapid_public_key is None) != (self.vapid_private_key is None):
+		public_key = self.vapid_public_key
+		private_key = self.vapid_private_key
+		if (public_key is None) != (private_key is None):
 			raise ValueError(
 				"VAPID_PUBLIC_KEY и VAPID_PRIVATE_KEY должны быть заданы вместе"
 			)
+		if public_key is None or private_key is None:
+			return self
+
+		private_bytes = _decode_base64url(private_key, "VAPID_PRIVATE_KEY")
+		if len(private_bytes) != VAPID_PRIVATE_KEY_BYTES:
+			raise ValueError(
+				f"VAPID_PRIVATE_KEY должен декодироваться в {VAPID_PRIVATE_KEY_BYTES} байт"
+			)
+		public_bytes = _decode_base64url(public_key, "VAPID_PUBLIC_KEY")
+		if (
+			len(public_bytes) != VAPID_PUBLIC_KEY_BYTES
+			or not public_bytes.startswith(VAPID_PUBLIC_KEY_PREFIX)
+		):
+			raise ValueError(
+				"VAPID_PUBLIC_KEY должен быть несжатым ключом P-256 "
+				f"({VAPID_PUBLIC_KEY_BYTES} байт, начиная с 0x04)"
+			)
+		if _derive_vapid_public_key(private_bytes) != public_bytes:
+			raise ValueError("VAPID_PUBLIC_KEY не соответствует VAPID_PRIVATE_KEY")
 		return self
 	
 	# WebSocket: сколько ждать кадр авторизации после подключения

@@ -4,10 +4,11 @@ import json
 import logging
 import secrets
 from datetime import timedelta
-from typing import Optional
+from typing import NamedTuple, Optional, Sequence
 
 from pywebpush import WebPushException, webpush
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,10 +23,33 @@ from core.errors import (
 )
 from core.time import utcnow
 
-from .models import PushSubscription, RefreshToken, User
+from .models import AutoSearchSubscription, PushSubscription, RefreshToken, User
 from .schemas import UserCreate
 
 logger = logging.getLogger(__name__)
+
+# Параллельная доставка Web Push: не больше N одновременных запросов.
+PUSH_DELIVERY_CONCURRENCY = 10
+# Статусы push-сервиса, при которых подписка уже недействительна и её нужно
+# удалить: 400 — некорректная подписка, 404/410 — устройство отписано,
+# 413 — payload не помещается в подписку. Ответы 401/403/429 и 5xx —
+# временные сбои, подписку сохраняем.
+INVALID_PUSH_STATUS_CODES = frozenset({400, 404, 410, 413})
+
+
+class PushTarget(NamedTuple):
+	"""Лёгкая проекция push-подписки для рассылки вне транзакции.
+
+	Не привязана к identity map сессии, поэтому после ``rollback``
+	(освобождение соединения на время рассылки) обращения к полям не
+	вызывают lazy-load.
+	"""
+
+	id: int
+	user_id: int
+	endpoint: str
+	p256dh_key: str
+	auth_key: str
 
 
 class UserService:
@@ -583,38 +607,88 @@ class PushSubscriptionService:
 		auth_key: str,
 		user_agent: Optional[str] = None,
 	) -> PushSubscription:
-		"""Создаёт подписку или обновляет ключи существующей по endpoint."""
-		stmt = select(PushSubscription).where(
-			PushSubscription.user_id == user_id,
-			PushSubscription.endpoint == endpoint,
+		"""Создаёт подписку или обновляет ключи существующей по endpoint.
+
+		Изменения подписок пользователя сериализуются блокировкой строки
+		``user``: проверка лимита и upsert видят согласованное состояние.
+		Endpoint глобально уникален, а вставка/обновление выполняются одним
+		``INSERT ... ON CONFLICT DO UPDATE ... RETURNING``: параллельные
+		подписки на один endpoint не создают дублей. Повторная подписка на
+		существующий endpoint не расходует лимит. Endpoint, уже привязанный к
+		другому аккаунту, переносится на текущего пользователя.
+		"""
+		await session.execute(
+			select(User.id).where(User.id == user_id).with_for_update()
 		)
-		result = await session.execute(stmt)
-		subscription = result.scalar_one_or_none()
-		if subscription:
-			subscription.p256dh_key = p256dh_key
-			subscription.auth_key = auth_key
-			subscription.user_agent = user_agent
-		else:
-			count_stmt = select(func.count()).select_from(PushSubscription).where(
-				PushSubscription.user_id == user_id
+
+		# Один браузерный endpoint не может оставаться привязанным к нескольким
+		# аккаунтам: при входе другим пользователем push для нового владельца
+		# не должен уходить на устройство старого. Снимаем endpoint с чужих
+		# подписок в той же транзакции.
+		await session.execute(
+			delete(PushSubscription).where(
+				PushSubscription.endpoint == endpoint,
+				PushSubscription.user_id != user_id,
 			)
-			subscription_count = (await session.execute(count_stmt)).scalar_one()
+		)
+
+		existing = (
+			await session.execute(
+				select(PushSubscription.id, PushSubscription.user_id)
+				.where(PushSubscription.endpoint == endpoint)
+				.limit(1)
+			)
+		).first()
+
+		if existing is None:
+			subscription_count = (
+				await session.execute(
+					select(func.count())
+					.select_from(PushSubscription)
+					.where(PushSubscription.user_id == user_id)
+				)
+			).scalar_one()
 			if subscription_count >= settings.push_max_subscriptions_per_user:
 				raise BusinessRuleError(
 					"Достигнут лимит push-подписок для пользователя",
 					code="push_subscription_limit",
 					resource="push_subscription",
 				)
-			subscription = PushSubscription(
+
+		now = utcnow()
+		stmt = (
+			pg_insert(PushSubscription)
+			.values(
 				user_id=user_id,
 				endpoint=endpoint,
 				p256dh_key=p256dh_key,
 				auth_key=auth_key,
 				user_agent=user_agent,
+				created_at=now,
+				updated_at=now,
 			)
-			session.add(subscription)
+			.on_conflict_do_update(
+				constraint="uq_push_subscriptions_endpoint",
+				set_={
+					# Кто подписался последним, тот и владелец устройства.
+					"user_id": user_id,
+					"p256dh_key": p256dh_key,
+					"auth_key": auth_key,
+					"user_agent": user_agent,
+					"updated_at": now,
+				},
+			)
+			.returning(PushSubscription.id)
+		)
+		subscription_id = (await session.execute(stmt)).scalar_one()
+		subscription = (
+			await session.execute(
+				select(PushSubscription)
+				.where(PushSubscription.id == subscription_id)
+				.execution_options(populate_existing=True)
+			)
+		).scalar_one()
 		await session.flush()
-		await session.refresh(subscription)
 		return subscription
 
 	@staticmethod
@@ -643,13 +717,15 @@ class PushSubscriptionService:
 		return int(result.rowcount or 0)
 
 	@staticmethod
-	async def send_push_notification(subscription: PushSubscription, payload: dict) -> bool:
+	async def send_push_notification(
+		subscription: PushSubscription | PushTarget, payload: dict
+	) -> bool:
 		"""Отправляет Web Push уведомление, не блокируя event loop.
 
 		Блокирующий вызов ``pywebpush`` выполняется в отдельном потоке.
 		Если VAPID ключи не настроены, логирует предупреждение и возвращает
 		``False``. Ошибки доставки (``WebPushException``) пробрасываются, чтобы
-		вызывающий код мог удалить недействительную подписку (HTTP 404/410).
+		вызывающий код мог удалить недействительную подписку (HTTP 400/404/410/413).
 		"""
 		if not settings.vapid_private_key or not settings.vapid_public_key:
 			logger.warning(
@@ -668,44 +744,210 @@ class PushSubscriptionService:
 			},
 			data=json.dumps(payload, ensure_ascii=False),
 			vapid_private_key=settings.vapid_private_key,
-			vapid_public_key=settings.vapid_public_key,
 			vapid_claims={"sub": settings.vapid_subject},
 			timeout=settings.push_timeout_seconds,
 		)
 		return True
 
 	@staticmethod
+	async def _deliver(
+		subscription: PushSubscription | PushTarget, payload: dict
+	) -> bool:
+		"""Отправляет push по одной подписке, изолируя ошибки доставки.
+
+		Возвращает ``True``, если подписка недействительна и её нужно удалить
+		(HTTP 400/404/410/413). Временные сбои (401/403/429/5xx) и прочие
+		исключения логируются и не пробрасываются: сбой одного устройства не
+		должен мешать остальным.
+		"""
+		try:
+			await PushSubscriptionService.send_push_notification(subscription, payload)
+		except WebPushException as e:
+			if e.status_code in INVALID_PUSH_STATUS_CODES:
+				logger.info(
+					"Удаляю недействительную push-подписку %s (HTTP %s)",
+					subscription.endpoint,
+					e.status_code,
+				)
+				return True
+			logger.warning(
+				"Ошибка отправки push-уведомления на %s: %s",
+				subscription.endpoint,
+				e,
+			)
+		except Exception:
+			logger.warning(
+				"Не удалось отправить push-уведомление на %s",
+				subscription.endpoint,
+				exc_info=True,
+			)
+		return False
+
+	@staticmethod
+	async def notify_users(
+		session: AsyncSession,
+		user_ids: Sequence[int],
+		payload: dict,
+		release_session: bool = False,
+	) -> int:
+		"""Отправляет push всем подпискам перечисленных пользователей.
+
+		Подписки загружаются одним запросом, а доставка идёт параллельно через
+		``asyncio.gather`` с семафором ``PUSH_DELIVERY_CONCURRENCY``: медленный
+		push-сервис одного пользователя не задерживает остальных, а сбой одной
+		доставки изолирован в ``_deliver``.
+
+		При ``release_session=True`` (путь нового заказа: он уже закоммичен)
+		подписки читаются проекцией в ``PushTarget``, после чего транзакция
+		откатывается и соединение возвращается в пул на время сетевой рассылки.
+		Недействительные подписки в этом режиме удаляются одним ``DELETE`` по id
+		после рассылки. При ``release_session=False`` (push в рамках текущей
+		транзакции) подписки остаются ORM-объектами и удаляются через
+		``session.delete``. Коммит остаётся за вызывающим кодом.
+
+		Возвращает число пользователей, у которых есть подписки (только им
+		реально отправлялся push).
+		"""
+		unique_user_ids = list(dict.fromkeys(user_ids))
+		if not unique_user_ids:
+			return 0
+		user_filter = PushSubscription.user_id.in_(unique_user_ids)
+
+		targets: list[PushSubscription | PushTarget]
+		if release_session:
+			rows = (
+				await session.execute(
+					select(
+						PushSubscription.id,
+						PushSubscription.user_id,
+						PushSubscription.endpoint,
+						PushSubscription.p256dh_key,
+						PushSubscription.auth_key,
+					).where(user_filter)
+				)
+			).all()
+			targets = [PushTarget(*row) for row in rows]
+			if not targets:
+				return 0
+			# Отдаём соединение пулу до сетевых вызовов: иначе оно висело бы
+			# занятым всю волну рассылки (до таймаута на каждую подписку).
+			await session.rollback()
+		else:
+			targets = list(
+				(await session.execute(select(PushSubscription).where(user_filter)))
+				.scalars()
+				.all()
+			)
+			if not targets:
+				return 0
+
+		semaphore = asyncio.Semaphore(PUSH_DELIVERY_CONCURRENCY)
+
+		async def _guarded(target: PushSubscription | PushTarget) -> bool:
+			async with semaphore:
+				return await PushSubscriptionService._deliver(target, payload)
+
+		results = await asyncio.gather(*(_guarded(target) for target in targets))
+		invalid = [
+			target
+			for target, should_delete in zip(targets, results)
+			if should_delete
+		]
+		if invalid:
+			if release_session:
+				await session.execute(
+					delete(PushSubscription).where(
+						PushSubscription.id.in_(
+							[target.id for target in invalid]
+						)
+					)
+				)
+			else:
+				for subscription in invalid:
+					await session.delete(subscription)
+		return len({target.user_id for target in targets})
+
+	@staticmethod
 	async def notify_user(session: AsyncSession, user_id: int, payload: dict) -> None:
 		"""Отправляет push-уведомление всем подпискам пользователя.
 
 		Пустой список подписок — no-op. Недействительные подписки
-		(HTTP 404/410 от push-сервиса) удаляются из текущей сессии; коммит
-		остаётся за вызывающим кодом (request-scoped сессия коммитит сама).
-		Прочие ошибки доставки логируются и не пробрасываются.
+		(HTTP 400/404/410/413 от push-сервиса) удаляются из текущей сессии;
+		коммит остаётся за вызывающим кодом (request-scoped сессия коммитит
+		сама). Прочие ошибки доставки логируются и не пробрасываются.
 		"""
-		subscriptions = await PushSubscriptionService.get_by_user(session, user_id)
-		if not subscriptions:
-			return
-		for subscription in subscriptions:
-			try:
-				await PushSubscriptionService.send_push_notification(subscription, payload)
-			except WebPushException as e:
-				if e.status_code in (404, 410):
-					logger.info(
-						"Удаляю недействительную push-подписку %s (HTTP %s)",
-						subscription.endpoint,
-						e.status_code,
-					)
-					await session.delete(subscription)
-				else:
-					logger.warning(
-						"Ошибка отправки push-уведомления на %s: %s",
-						subscription.endpoint,
-						e,
-					)
-			except Exception:
-				logger.warning(
-					"Не удалось отправить push-уведомление на %s",
-					subscription.endpoint,
-					exc_info=True,
-				)
+		await PushSubscriptionService.notify_users(session, [user_id], payload)
+
+
+class AutoSearchService:
+	"""Настройки автоматического поиска заказов рядом с пользователем."""
+
+	@staticmethod
+	async def get_for_user(
+		session: AsyncSession, user_id: int
+	) -> AutoSearchSubscription | None:
+		stmt = select(AutoSearchSubscription).where(
+			AutoSearchSubscription.user_id == user_id
+		)
+		result = await session.execute(stmt)
+		return result.scalar_one_or_none()
+
+	@staticmethod
+	async def upsert(
+		session: AsyncSession,
+		user_id: int,
+		lat: float,
+		lon: float,
+		radius_km: int,
+	) -> AutoSearchSubscription:
+		"""Создаёт или обновляет настройки авто-поиска и включает их.
+
+		Один ``INSERT ... ON CONFLICT (user_id) DO UPDATE`` исключает гонку
+		между параллельными запросами: проверка «есть ли строка» и вставка
+		больше не разделены.
+		"""
+		now = utcnow()
+		stmt = (
+			pg_insert(AutoSearchSubscription)
+			.values(
+				user_id=user_id,
+				enabled=True,
+				lat=lat,
+				lon=lon,
+				radius_km=radius_km,
+				created_at=now,
+				updated_at=now,
+			)
+			.on_conflict_do_update(
+				index_elements=[AutoSearchSubscription.user_id],
+				set_={
+					"enabled": True,
+					"lat": lat,
+					"lon": lon,
+					"radius_km": radius_km,
+					"updated_at": now,
+				},
+			)
+			.returning(AutoSearchSubscription.user_id)
+		)
+		subscription_user_id = (await session.execute(stmt)).scalar_one()
+		subscription = (
+			await session.execute(
+				select(AutoSearchSubscription)
+				.where(AutoSearchSubscription.user_id == subscription_user_id)
+				.execution_options(populate_existing=True)
+			)
+		).scalar_one()
+		await session.flush()
+		return subscription
+
+	@staticmethod
+	async def delete_for_user(session: AsyncSession, user_id: int) -> bool:
+		"""Удаляет настройки авто-поиска пользователя. Идемпотентно."""
+		result = await session.execute(
+			delete(AutoSearchSubscription).where(
+				AutoSearchSubscription.user_id == user_id
+			)
+		)
+		await session.flush()
+		return bool(result.rowcount)

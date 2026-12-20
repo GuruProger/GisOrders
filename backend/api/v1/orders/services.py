@@ -5,11 +5,12 @@ from typing import Optional, Sequence
 from geoalchemy2 import Geography
 from geoalchemy2.elements import WKTElement
 from geoalchemy2.functions import ST_DWithin, ST_Point, ST_SetSRID
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import and_, exists, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from api.v1.users.models import AutoSearchSubscription, PushSubscription, User
 from api.v1.users.services import PushSubscriptionService
 from api.v1.ws.event_bus import event_bus
 from core.config import settings
@@ -90,7 +91,113 @@ class OrderService:
 				code="order_creation_failed",
 				resource="order",
 			)
-	
+
+	@staticmethod
+	async def notify_nearby_users(session: AsyncSession, order: Order) -> int:
+		"""Push-уведомления исполнителям с включённым авто-поиском рядом с заказом.
+
+		Вызывается после успешного коммита нового заказа: если создание
+		откатилось, уведомлений не будет. Ошибки поиска и доставки логируются
+		и не пробрасываются, чтобы не ломать создание заказа.
+
+		Возвращает число пользователей, которым отправляли push (только
+		подписчики авто-поиска, у которых есть хотя бы одна push-подписка).
+		"""
+		order_id = order.id
+		try:
+			if order.status != OrderStatus.OPEN:
+				return 0
+			if order.deadline < utcnow():
+				return 0
+
+			payload = _push_payload(
+				push_type="order.nearby",
+				title="Новый заказ рядом",
+				body=f"{order.title} · {order.address}",
+				tag=f"order-{order_id}",
+				url=f"/orders/{order_id}",
+				order_id=order_id,
+			)
+			stmt = (
+				select(AutoSearchSubscription.user_id)
+				.join(User, User.id == AutoSearchSubscription.user_id)
+				.join(Order, Order.id == order.id)
+				.where(
+					AutoSearchSubscription.enabled.is_(True),
+					User.is_active.is_(True),
+					AutoSearchSubscription.user_id != order.customer_id,
+					Order.status == OrderStatus.OPEN,
+					Order.deadline >= utcnow(),
+					exists(
+						select(PushSubscription.id).where(
+							PushSubscription.user_id == AutoSearchSubscription.user_id
+						)
+					),
+					ST_DWithin(
+						Order.location.cast(Geography),
+						ST_SetSRID(
+							ST_Point(
+								AutoSearchSubscription.lon,
+								AutoSearchSubscription.lat,
+							),
+							4326,
+						).cast(Geography),
+						AutoSearchSubscription.radius_km * 1000,
+					),
+				)
+			)
+			user_ids = list((await session.execute(stmt)).scalars().all())
+		except Exception:
+			logger.warning(
+				"Не удалось найти подписчиков авто-поиска для заказа",
+				exc_info=True,
+			)
+			# Заказ уже закоммичен, поэтому откат не затронет его. Без rollback
+			# сессия осталась бы в состоянии aborted до конца запроса.
+			await session.rollback()
+			await OrderService._refresh_order_after_rollback(session, order)
+			return 0
+
+		try:
+			# notify_users рассылает параллельно (asyncio.gather + семафор),
+			# изолирует сбои отдельных устройств/пользователей и на время
+			# рассылки отдаёт соединение пулу (заказ уже закоммичен).
+			notified = await PushSubscriptionService.notify_users(
+				session, user_ids, payload, release_session=True
+			)
+		except Exception:
+			logger.warning(
+				"Push о новом заказе %s не доставлен подписчикам авто-поиска",
+				order_id,
+				exc_info=True,
+			)
+			# Сессия могла остаться в состоянии aborted: финальный commit в
+			# session_getter вернул бы 500 на уже созданный заказ.
+			await session.rollback()
+			await OrderService._refresh_order_after_rollback(session, order)
+			return 0
+
+		# rollback внутри notify_users истекает атрибуты order — перечитываем,
+		# чтобы ответ сериализовался без MissingGreenlet. Без rollback refresh
+		# безвреден и просто перечитывает строку.
+		await OrderService._refresh_order_after_rollback(session, order)
+		return notified
+
+	@staticmethod
+	async def _refresh_order_after_rollback(session: AsyncSession, order: Order) -> None:
+		"""Перечитывает заказ после rollback: rollback истекает его атрибуты.
+
+		Роутер возвращает этот же объект в ответе, а сериализация истёкших
+		атрибутов в синхронном контексте упала бы с MissingGreenlet.
+		"""
+		try:
+			await session.refresh(order)
+		except Exception:
+			logger.warning(
+				"Не удалось перечитать заказ после rollback",
+				exc_info=True,
+			)
+
 	@staticmethod
 	async def get_orders_by_customer(
 			session: AsyncSession,

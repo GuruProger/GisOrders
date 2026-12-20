@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import type { Order } from '@/api/types'
+import { setRoleMode } from '@/features/switch-role/model'
 import { STORAGE_KEYS } from '@/shared/lib/storage'
 import { server } from '@/test/msw'
 import { TestProviders } from '@/test/providers'
@@ -44,6 +45,7 @@ beforeEach(() => {
 
 afterEach(() => {
   server.resetHandlers()
+  setRoleMode('customer')
   localStorage.clear()
   Reflect.deleteProperty(navigator, 'geolocation')
 })
@@ -168,6 +170,22 @@ test('toolbar opens the sheet and applying a radius updates the request', async 
   await vi.waitFor(() => {
     expect(requests.at(-1)?.searchParams.get('radius_km')).toBe('25')
   })
+})
+
+test('shows the auto-search switch in the toolbar in executor mode', async () => {
+  setRoleMode('executor')
+  server.use(
+    http.get('/api/v1/orders/available', () =>
+      HttpResponse.json([], { headers: { 'X-Total-Count': '0' } }),
+    ),
+    http.get('/api/v1/users/me/auto-search', () => HttpResponse.json(null)),
+  )
+
+  render(<FeedPage />, { wrapper: TestProviders })
+
+  const toggle = await screen.findByRole('switch', { name: 'Автопоиск' })
+  await vi.waitFor(() => expect(toggle).toBeEnabled())
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
 })
 
 test('persists a point picked in the sheet and searches around it', async () => {

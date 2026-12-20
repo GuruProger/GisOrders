@@ -21,6 +21,8 @@ from core.security import get_current_active_user
 from ..admin.audit import AdminAuditAction, record_admin_action
 from .models import User
 from .schemas import (
+	AutoSearchResponse,
+	AutoSearchUpdate,
 	DeleteAccountRequest,
 	ForgotPasswordRequest,
 	ForgotPasswordResponse,
@@ -39,7 +41,12 @@ from .schemas import (
 	UserUpdate,
 	VerifyEmailRequest,
 )
-from .services import PushSubscriptionService, RefreshTokenService, UserService
+from .services import (
+	AutoSearchService,
+	PushSubscriptionService,
+	RefreshTokenService,
+	UserService,
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -56,8 +63,15 @@ forgot_password_limiter = build_rate_limiter(
 	window_seconds=settings.forgot_password_rate_window_seconds,
 )
 
+# registerPush вызывается при каждом монтировании/перезагрузке UI и
+# идемпотентен, поэтому лимит с запасом: 60/час, а не 10/час.
 push_subscribe_limiter = build_rate_limiter(
-	limit=10,
+	limit=60,
+	window_seconds=3600,
+)
+
+auto_search_limiter = build_rate_limiter(
+	limit=30,
 	window_seconds=3600,
 )
 
@@ -483,6 +497,66 @@ async def delete_current_user(
 	await session.commit()
 
 
+@router.get(
+	"/me/auto-search",
+	response_model=Optional[AutoSearchResponse],
+	summary="Настройки авто-поиска заказов",
+	description=(
+		"Возвращает настройки автоматического поиска заказов рядом с пользователем "
+		"или null, если они ещё не заданы."
+	)
+)
+async def get_auto_search(
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		current_user: Annotated[User, Depends(get_current_active_user)],
+):
+	return await AutoSearchService.get_for_user(session, current_user.id)
+
+
+@router.put(
+	"/me/auto-search",
+	response_model=AutoSearchResponse,
+	summary="Обновление настроек авто-поиска заказов",
+	description=(
+		"Создаёт или обновляет координаты и радиус поиска заказов рядом "
+		"и включает авто-поиск."
+	)
+)
+async def update_auto_search(
+		data: AutoSearchUpdate,
+		request: Request,
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		current_user: Annotated[User, Depends(get_current_active_user)],
+):
+	await enforce_rate_limit(
+		auto_search_limiter,
+		rate_limit_key(request, "auto_search", str(current_user.id)),
+	)
+	subscription = await AutoSearchService.upsert(
+		session,
+		current_user.id,
+		data.lat,
+		data.lon,
+		data.radius_km,
+	)
+	await session.commit()
+	return subscription
+
+
+@router.delete(
+	"/me/auto-search",
+	status_code=status.HTTP_204_NO_CONTENT,
+	summary="Отключение авто-поиска заказов",
+	description="Удаляет настройки автоматического поиска заказов (идемпотентно)."
+)
+async def delete_auto_search(
+		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
+		current_user: Annotated[User, Depends(get_current_active_user)],
+):
+	await AutoSearchService.delete_for_user(session, current_user.id)
+	await session.commit()
+
+
 @router.delete(
 	"/{user_id}",
 	status_code=status.HTTP_204_NO_CONTENT,
@@ -774,6 +848,9 @@ async def push_subscribe(
 		data.auth_key,
 		data.user_agent,
 	)
+	# Коммитим до ответа: следующий запрос клиента (список подписок или
+	# повторная подписка) может прийти раньше, чем dependency закроет сессию.
+	await session.commit()
 	return subscription
 
 
@@ -796,6 +873,9 @@ async def push_unsubscribe(
 			"Подписка не найдена",
 			resource="push_subscription",
 		)
+	# Как и остальные изменяющие маршруты: фиксируем удаление до ответа,
+	# иначе сессия закроется позже, чем клиент успеет отправить следующий запрос.
+	await session.commit()
 
 
 @router.get(

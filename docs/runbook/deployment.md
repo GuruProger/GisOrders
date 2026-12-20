@@ -27,10 +27,47 @@ cp .env.example .env
 - `MEDIA_SIGNING_KEY` — отдельный ключ HMAC для ссылок на `/media` (без него
   используется `JWT_SECRET_KEY`; его ротация инвалидирует выданные ссылки) и
   `MEDIA_URL_TTL_SECONDS` — срок их жизни, по умолчанию 86400;
-- при необходимости `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
-  `VAPID_SUBJECT` для Web Push;
+- Web Push (VAPID): сгенерируйте пару ключей и пропишите в корневой `.env`
+  `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, а также
+  `VITE_VAPID_PUBLIC_KEY` — тот же публичный ключ (см. ниже);
 - `FRONTEND_PORT`, если стандартный порт 8080 занят. `BACKEND_PORT` нужен
   только dev-compose/локальному запуску: production backend не публикует.
+
+### Web Push (VAPID)
+
+```bash
+cd backend
+uv run python scripts/generate_vapid_keys.py
+```
+
+Скрипт печатает `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` и
+`VITE_VAPID_PUBLIC_KEY`. Скопируйте все три значения в **корневой** `.env`
+рядом с `docker-compose.prod.yml`:
+
+```dotenv
+VAPID_PUBLIC_KEY=<публичный ключ из вывода>
+VAPID_PRIVATE_KEY=<приватный ключ из вывода>
+VAPID_SUBJECT=mailto:admin@example.com
+VITE_VAPID_PUBLIC_KEY=<тот же публичный ключ, что VAPID_PUBLIC_KEY>
+```
+
+Требования и ограничения:
+
+- `VAPID_PUBLIC_KEY` и `VAPID_PRIVATE_KEY` задаются только парой — иначе
+  backend не стартует. `VITE_VAPID_PUBLIC_KEY` обязан совпадать с
+  `VAPID_PUBLIC_KEY` и быть из той же пары, что `VAPID_PRIVATE_KEY`.
+- `VITE_VAPID_PUBLIC_KEY` вшивается в фронтенд при сборке. В production
+  compose он передаётся как build-arg именно из корневого `.env`
+  (`docker-compose.prod.yml`), поэтому указывайте его в корневом `.env` до
+  `docker compose -f docker-compose.prod.yml up -d --build`.
+  `frontend/.env.local` нужен только для локальной разработки и в образ не
+  попадает.
+- Web Push и service worker работают только по HTTPS; снаружи должен быть
+  настроен TLS-прокси (см. `X-Forwarded-Proto` ниже).
+- После изменения любого из ключей пересоберите frontend:
+  `docker compose -f docker-compose.prod.yml up -d --build frontend`
+  (или весь стек). Смена ключей инвалидирует старые браузерные подписки —
+  пользователям придётся включить уведомления заново.
 
 `.env` не коммитится. В production compose `DB_URL` собирается из
 `POSTGRES_*` и указывает на сервис `postgres_db`, поэтому локальный `DB_URL`
@@ -48,6 +85,7 @@ cp .env.example .env
 #   иначе backend не стартует (APP_ENV=production задан в compose).
 #   Refresh-cookie требует HTTPS; при UI и API на разных поддоменах задайте
 #   REFRESH_COOKIE_DOMAIN, а внешний прокси должен передавать X-Forwarded-Proto.
+#   VAPID_* и VITE_VAPID_PUBLIC_KEY (тот же публичный ключ) — в этом же .env.
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
@@ -102,6 +140,11 @@ docker compose -f docker-compose.prod.yml logs --tail=200 backend
 и в том `/app/media`; nginx держит cache/run/log в tmpfs и пишет access-логи в
 stdout, поэтому они видны в `docker compose logs frontend`.
 
+Если менялись VAPID-ключи, после `up -d --build` frontend пересобран с новым
+`VITE_VAPID_PUBLIC_KEY`: проверьте, что `/push-sw.js` отдаётся (см. чек-лист),
+а backend и frontend используют согласованные ключи (`VAPID_PUBLIC_KEY` ==
+`VITE_VAPID_PUBLIC_KEY`, приватный ключ из той же пары).
+
 ## Откат
 
 Откат приложения:
@@ -125,4 +168,11 @@ docker compose -f docker-compose.prod.yml up -d --build
 - [ ] В логах нет ошибок миграций и подключения к БД.
 - [ ] `CORS_ORIGINS` — явный список с публичным origin (backend не стартует с `*`).
 - [ ] Внешний прокси терминирует HTTPS и передаёт `X-Forwarded-Proto`.
+- [ ] `/push-sw.js` отдаётся nginx (`curl -fsSI
+  "http://127.0.0.1:${FRONTEND_PORT:-8080}/push-sw.js"` → 200, не HTML SPA) —
+  активный service worker для Web Push.
+- [ ] При включённом Web Push в корневом `.env` заданы `VAPID_PUBLIC_KEY`,
+  `VAPID_PRIVATE_KEY` (парой), `VAPID_SUBJECT` и `VITE_VAPID_PUBLIC_KEY`,
+  причём `VITE_VAPID_PUBLIC_KEY` совпадает с `VAPID_PUBLIC_KEY`; в логах
+  backend нет предупреждений «VAPID ключи не настроены».
 - [ ] Свежая резервная копия существует и не пустая.

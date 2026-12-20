@@ -203,6 +203,9 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 | `MAX_PROPOSALS_PER_DAY` | лимит откликов за 24 часа | `3` |
 | `PUSH_TIMEOUT_SECONDS` / `PUSH_MAX_SUBSCRIPTIONS_PER_USER` | таймаут Web Push и лимит подписок | `5` / `10` |
 | `PUSH_ALLOWED_HOSTS` | JSON-массив разрешённых хостов push-сервисов | встроенный список |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | пара VAPID-ключей для Web Push (base64url); задаются только вместе, иначе backend не стартует; без них push не отправляется | не заданы |
+| `VAPID_SUBJECT` | контакт отправителя в VAPID claims (`mailto:` или URL) | `mailto:admin@gisorders.local` |
+| `VITE_VAPID_PUBLIC_KEY` | публичный VAPID-ключ для сборки фронтенда; должен совпадать с `VAPID_PUBLIC_KEY` и быть из той же пары, что `VAPID_PRIVATE_KEY` | не задан |
 | `MEDIA_ROOT` | каталог для загруженных изображений | `backend/media` |
 | `MEDIA_MAX_UPLOAD_SIZE_MB` | максимальный размер загружаемого файла | `5` |
 | `MEDIA_URL_TTL_SECONDS` | срок жизни подписанной ссылки на файл, секунды (минимум 60) | `86400` |
@@ -214,6 +217,42 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 | `CORS_ORIGINS` | JSON-массив источников (в production — только явный список) | `["*"]` |
 | `CORS_ALLOW_CREDENTIALS` | credentialed CORS (для Bearer не нужен) | `false` |
 
+## Web Push (VAPID)
+
+Push-уведомления (в том числе «Новый заказ рядом» для автопоиска)
+подписываются VAPID. Сгенерировать пару ключей:
+
+```bash
+cd backend
+uv run python scripts/generate_vapid_keys.py
+```
+
+Скрипт печатает `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` и
+`VITE_VAPID_PUBLIC_KEY` (тот же публичный ключ). В окружении backend задайте
+`VAPID_PUBLIC_KEY` и `VAPID_PRIVATE_KEY` вместе, а также `VAPID_SUBJECT`
+(контакт отправителя, по умолчанию `mailto:admin@gisorders.local`).
+
+Фронтенду нужен только публичный ключ `VITE_VAPID_PUBLIC_KEY`: он должен
+совпадать с `VAPID_PUBLIC_KEY` и быть из той же пары, что и
+`VAPID_PRIVATE_KEY`. Vite вшивает значение в сборку, поэтому локально его
+кладут в `frontend/.env.local`, а для production compose — в корневой `.env`
+(оттуда `docker-compose.prod.yml` передаёт его как build-arg). Указывайте все
+ключи в корневом `.env` до `docker compose -f docker-compose.prod.yml up -d
+--build`; `frontend/.env.local` в Docker-образ не попадает.
+
+В production Web Push и service worker требуют secure context — нужен HTTPS
+(исключение для `localhost` действует только в dev). Если
+`VITE_VAPID_PUBLIC_KEY` не задан при сборке, включение push недоступно и UI
+показывает «Уведомления не настроены»; если ключей нет на backend, отправка
+пропускается с предупреждением в логе.
+
+Активный service worker — `/push-sw.js`: он регистрируется вручную из
+`frontend/public/push-sw.js` со scope `/`. Сгенерированный `vite-plugin-pwa`
+файл `/sw.js` не регистрируется. Смена VAPID-ключей требует пересборки
+frontend (значение `VITE_VAPID_PUBLIC_KEY` уже вшито в бандл) и инвалидирует
+старые браузерные подписки, созданные с прежним `applicationServerKey` — их
+нужно оформить заново.
+
 ## API
 
 Все маршруты имеют префикс `/api/v1`; авторизация — `Authorization: Bearer <token>`.
@@ -221,6 +260,7 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 | Группа | Маршруты |
 |---|---|
 | Пользователи | `POST /users/register`, `POST /users/login`, `POST /users/login/json`, `POST /users/refresh`, `POST /users/logout`, `GET/PATCH/DELETE /users/me`, `POST /users/me/password`, `GET /users/{id}`, `GET /users/` (admin: `page`, `per_page`, `search`, `is_active`, `is_admin`; `X-Total-Count`), `PATCH /users/{id}` (admin, включая `is_admin`/`is_active`), `DELETE /users/{id}` (admin), `POST /users/{id}/block`, `POST /users/{id}/unblock` (admin) |
+| Автопоиск и push | `GET/PUT/DELETE /users/me/auto-search`, `POST/DELETE /users/push/subscribe` (`DELETE` принимает query `endpoint`), `GET /users/push/subscriptions` |
 | Заказы | `POST /orders/`, `GET /orders/my`, `GET /orders/available`, `GET/PATCH/DELETE /orders/{id}`, `POST /orders/{id}/close`, `GET /orders/admin` (admin: `page`, `per_page`, `status`, `customer_id`, `tree_type`, `search`, `sort_by`, `sort_order`; `X-Total-Count`) |
 | Админ-панель | `GET /admin/stats` (admin; счётчики пользователей, заказов, откликов, чатов и сообщений, `orders_daily` — 14 дней по `created_at`) |
 | Отклики | `POST/GET /orders/{id}/proposals`, `GET /orders/proposals/my`, `GET/PATCH/DELETE /orders/proposals/{id}`, `POST /orders/{id}/proposals/{proposal_id}/accept` |
@@ -290,6 +330,36 @@ uv run python scripts/create_admin.py --email admin_test@example.com \
 - Каждый HTTP-ответ содержит `X-Request-ID` (значение клиента сохраняется), а в логах есть request_id, метод, путь, статус и длительность запроса.
 - Заказы с истёкшим дедлайном не попадают в список доступных.
 - Время хранится в UTC (`timestamptz`); `deadline` без таймзоны трактуется как UTC.
+
+### Автопоиск и Web Push
+
+- Автопоиск доступен только исполнителю: переключатель «Автопоиск»
+  (`role="switch"`) на экранах ленты и карты сохраняет точку и радиус 1–50 км
+  через `PUT /users/me/auto-search`. Настройка одна на пользователя (первичный
+  ключ `user_id`); `GET /users/me/auto-search` возвращает
+  `{enabled, lat, lon, radius_km}` или `null`, если автопоиск выключен,
+  `DELETE` удаляет её идемпотентно.
+- Включение из UI требует разрешения `Notification` и успешной push-подписки:
+  браузер регистрирует `/push-sw.js`, получает подписку и отправляет её на
+  `POST /users/push/subscribe`. При отказе или ошибке автопоиск не включается
+  и показывается причина, включая «Уведомления не настроены» без
+  `VITE_VAPID_PUBLIC_KEY`. Сам `PUT /users/me/auto-search` проверяет только
+  координаты и радиус.
+- Автопоиск хранится на сервере и не сбрасывается при выходе из аккаунта;
+  push-подписка при выходе снимается в браузере и на бэкенде и оформляется
+  заново при следующем входе.
+- После создания нового открытого заказа с неистёкшим дедлайном push
+  `{type: "order.nearby", title: "Новый заказ рядом", body: "<название> ·
+  <адрес>", tag: "order-<id>", data: {url: "/orders/<id>"}}` отправляется
+  пользователям с включённым автопоиском, чья точка попадает в радиус заказа
+  (PostGIS `ST_DWithin`). Владелец заказа и заблокированные пользователи
+  исключаются.
+- Подписка уникальна по паре `(user_id, endpoint)`: повторный `POST` обновляет
+  ключи, а не создаёт дубль; число подписок ограничено
+  `PUSH_MAX_SUBSCRIPTIONS_PER_USER`. Недействительные подписки (ответ
+  push-сервиса 400/404/410/413 — невалидные ключи/размер или истёкшая
+  подписка) удаляются автоматически; при прочих ошибках (`401`/`403`/`429`/`5xx`)
+  подписка сохраняется.
 
 ## Тесты
 

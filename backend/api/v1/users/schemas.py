@@ -282,3 +282,19 @@ class PushSubscriptionResponse(BaseModel):
 	created_at: datetime
 
 	model_config = ConfigDict(from_attributes=True)
+
+
+class AutoSearchUpdate(BaseModel):
+	"""Координаты и радиус автоматического поиска заказов рядом."""
+	lat: float = Field(..., ge=-90, le=90)
+	lon: float = Field(..., ge=-180, le=180)
+	radius_km: int = Field(..., ge=1, le=50)
+
+
+class AutoSearchResponse(BaseModel):
+	enabled: bool
+	lat: float
+	lon: float
+	radius_km: int
+
+	model_config = ConfigDict(from_attributes=True)

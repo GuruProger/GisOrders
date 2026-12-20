@@ -5,6 +5,7 @@ import { fetchAvailableOrders } from '@/api/orders'
 import { qk } from '@/api/queryKeys'
 import type { FeedFilters, Order } from '@/api/types'
 import type { Point } from '@/entities/order/lib/distance'
+import { AutoSearchToggle } from '@/features/auto-search/AutoSearchToggle'
 import { ProposalDialog } from '@/features/create-proposal/ProposalDialog'
 import { useProposalCreatedToast } from '@/features/create-proposal/useProposalCreatedToast'
 import { DEFAULT_FILTERS, nextRadius, parseFilters, RADIUS_STEPS, toSearchParams } from '@/features/filters/model'
@@ -199,15 +200,29 @@ export function MapPage() {
               </p>
             )}
           </div>
-          {filters !== null && !query.isLoading && !query.isError && (
+          {filters !== null && (
             <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:justify-end">
-              <p className="rounded-full bg-card px-3 py-2 text-sm font-medium text-muted-strong shadow-md">
-                {countLabel}
-              </p>
-              {filters.radiusKm < Math.max(...RADIUS_STEPS) && (
-                <Button variant="secondary" size="sm" className="shadow-md" onClick={widenRadius}>
-                  Увеличить радиус
-                </Button>
+              <AutoSearchToggle
+                point={point}
+                radiusKm={filters.radiusKm}
+                className="shadow-md"
+              />
+              {!query.isLoading && !query.isError && (
+                <>
+                  <p className="rounded-full bg-card px-3 py-2 text-sm font-medium text-muted-strong shadow-md">
+                    {countLabel}
+                  </p>
+                  {filters.radiusKm < Math.max(...RADIUS_STEPS) && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="shadow-md"
+                      onClick={widenRadius}
+                    >
+                      Увеличить радиус
+                    </Button>
+                  )}
+                </>
               )}
             </div>
           )}

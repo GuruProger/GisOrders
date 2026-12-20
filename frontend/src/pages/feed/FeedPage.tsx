@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { fetchAvailableOrders, FEED_PAGE_SIZE } from '@/api/orders'
 import { qk } from '@/api/queryKeys'
 import type { FeedFilters } from '@/api/types'
+import { AutoSearchToggle } from '@/features/auto-search/AutoSearchToggle'
 import { ActiveFilters, countActiveFilters } from '@/features/filters/ActiveFilters'
 import { FiltersSheet } from '@/features/filters/FiltersSheet'
 import { DEFAULT_FILTERS, nextRadius, parseFilters, toSearchParams } from '@/features/filters/model'
@@ -206,6 +207,10 @@ export function FeedPage() {
               <Link to="/map" className={secondaryLinkClasses}>
                 Карта
               </Link>
+              <AutoSearchToggle
+                point={point}
+                radiusKm={filters?.radiusKm ?? DEFAULT_FILTERS.radiusKm}
+              />
             </div>
 
             {filters && <ActiveFilters value={filters} onChange={applyFilters} />}

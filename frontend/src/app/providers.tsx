@@ -12,8 +12,9 @@ import {
 import { bootstrap } from '@/features/auth/session'
 import { attachSessionCacheReset } from '@/features/auth/session-cache'
 import { useSession } from '@/features/auth/session'
-import { subscribePush, unsubscribePush } from '@/features/auth/api'
-import { VAPID_PUBLIC_KEY } from '@/shared/config/env'
+import { registerPush } from '@/features/notifications/push'
+
+export { registerPush } from '@/features/notifications/push'
 
 export interface ToastAction {
   label: string
@@ -122,115 +123,8 @@ function createQueryClient(): QueryClient {
   })
 }
 
-/**
- * Converts a base64url-encoded VAPID public key to a Uint8Array suitable for
- * `pushManager.subscribe({ applicationServerKey })`.
- */
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
-  const rawData = atob(base64)
-  return new Uint8Array([...rawData].map((c) => c.charCodeAt(0)))
-}
-
-/** Encodes a Uint8Array to base64 (standard, with padding). */
-function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte)
-  }
-  return btoa(binary)
-}
-
-/**
- * Registers the custom service worker (`/push-sw.js`) and subscribes to Web Push
- * if VAPID public key is configured and the user is authenticated.
- *
- * Returns a teardown function that unsubscribes from push when the session ends.
- */
-export function registerPush(): (() => void) | null {
-  if (!VAPID_PUBLIC_KEY || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-    return null
-  }
-
-  let subscriptionRef: PushSubscription | null = null
-
-  async function init() {
-    try {
-      const registration = await navigator.serviceWorker.register('/push-sw.js', {
-        scope: '/',
-      })
-      await registration.update()
-
-      const existing = await registration.pushManager.getSubscription()
-      if (existing) {
-        subscriptionRef = existing
-        await sendSubscriptionToBackend(existing)
-        return
-      }
-
-      const newSub = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY!) as unknown as BufferSource,
-      })
-      subscriptionRef = newSub
-      await sendSubscriptionToBackend(newSub)
-    } catch (error) {
-      // Push is optional: log and continue without it.
-      if (import.meta.env.DEV) {
-        console.warn('[push] subscription failed:', error)
-      }
-    }
-  }
-
-  async function sendSubscriptionToBackend(sub: PushSubscription) {
-    const key = sub.getKey('p256dh')
-    const auth = sub.getKey('auth')
-    if (!key || !auth) return
-
-    const payload = {
-      endpoint: sub.endpoint,
-      p256dh_key: uint8ArrayToBase64(new Uint8Array(key)),
-      auth_key: uint8ArrayToBase64(new Uint8Array(auth)),
-      user_agent: navigator.userAgent,
-    }
-
-    try {
-      await subscribePush(payload)
-      useSession.getState().setPushSubscription({
-        endpoint: sub.endpoint,
-        p256dhKey: payload.p256dh_key,
-        authKey: payload.auth_key,
-        userAgent: payload.user_agent,
-      })
-    } catch (error) {
-      if (import.meta.env.DEV) {
-        console.warn('[push] failed to register subscription on backend:', error)
-      }
-    }
-  }
-
-  void init()
-
-  return () => {
-    if (subscriptionRef) {
-      const endpoint = subscriptionRef.endpoint
-      void subscriptionRef.unsubscribe().then(async () => {
-        try {
-          await unsubscribePush(endpoint)
-        } catch {
-          // Ignore: cleanup is best-effort.
-        }
-        useSession.getState().setPushSubscription(null)
-      })
-    }
-  }
-}
-
 export function AppProviders({ children }: { children: ReactNode }) {
   const [queryClient] = useState(createQueryClient)
-  const pushSubscription = useSession((state) => state.pushSubscription)
-  const setPushSubscription = useSession((state) => state.setPushSubscription)
   const status = useSession((state) => state.status)
   const userId = useSession((state) => state.user?.id ?? null)
 
@@ -254,12 +148,6 @@ export function AppProviders({ children }: { children: ReactNode }) {
       unregisterPush?.()
     }
   }, [status, userId])
-
-  // Sync push subscription state from the session into a local ref so the
-  // component tree can react if needed.
-  useEffect(() => {
-    setPushSubscription(pushSubscription)
-  }, [pushSubscription, setPushSubscription])
 
   return (
     <QueryClientProvider client={queryClient}>

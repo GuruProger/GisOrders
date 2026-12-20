@@ -44,6 +44,9 @@ beforeEach(() => {
   resetMapApi()
   setRoleMode('customer')
   localStorage.setItem(STORAGE_KEYS.point, JSON.stringify(point))
+  server.use(
+    http.get('/api/v1/users/me/auto-search', () => HttpResponse.json(null)),
+  )
 })
 
 afterEach(() => {
@@ -325,6 +328,31 @@ test('responds to an order directly from the map and shows a chat toast', async 
   expect(await screen.findByText('Отклик отправлен')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Перейти в чат' })).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+test('auto-search switch is shown on the map only in executor mode', async () => {
+  let autoSearchGets = 0
+  server.use(
+    emptyPage,
+    http.get('/api/v1/users/me/auto-search', () => {
+      autoSearchGets += 1
+      return HttpResponse.json(null)
+    }),
+  )
+
+  const { unmount } = render(<MapPage />, { wrapper: TestProviders })
+  expect(await screen.findByText('В радиусе 10 км заказов нет')).toBeInTheDocument()
+  expect(screen.queryByRole('switch', { name: 'Автопоиск' })).not.toBeInTheDocument()
+  expect(autoSearchGets).toBe(0)
+  unmount()
+
+  setRoleMode('executor')
+  render(<MapPage />, { wrapper: TestProviders })
+
+  const toggle = await screen.findByRole('switch', { name: 'Автопоиск' })
+  await vi.waitFor(() => expect(toggle).toBeEnabled())
+  expect(autoSearchGets).toBe(1)
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
 })
 
 test('map response dialog asks customer-mode visitors to switch to executor', async () => {

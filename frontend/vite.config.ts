@@ -12,8 +12,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       injectRegister: false,
       // `push-sw.js` is a custom service worker (Web Push support) served from
-      // /public/push-sw.js and registered manually in src/app/providers.tsx.
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'push-sw.js'],
+      // /public/push-sw.js and registered manually in
+      // src/features/notifications/push.ts.
+      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'GisOrders',
         short_name: 'GisOrders',

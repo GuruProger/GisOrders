@@ -2,6 +2,13 @@ import { defineConfig, devices } from '@playwright/test'
 
 const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173'
 
+// Valid base64url-encoded 65-byte uncompressed public key used only by the
+// e2e suite. Without VITE_VAPID_PUBLIC_KEY the app reports push notifications
+// as unconfigured and the auto-search switch cannot be enabled.
+const E2E_VAPID_PUBLIC_KEY =
+  process.env.VITE_VAPID_PUBLIC_KEY ??
+  'BIdPyhrkrZ-X2FIP2CajMoOFKM3MItNQdyzv3weyGAN6AiRksvkLs-P8467GnCMmvmeLFAMLW1VWhY1Pghglt7I'
+
 /**
  * End-to-end suite for the real app and the local backend. The dev server is
  * reused when it is already running (`pnpm dev` in another terminal);
@@ -31,6 +38,9 @@ export default defineConfig({
     url: baseURL,
     reuseExistingServer: true,
     timeout: 120_000,
+    env: {
+      VITE_VAPID_PUBLIC_KEY: E2E_VAPID_PUBLIC_KEY,
+    },
   },
   projects: [
     {

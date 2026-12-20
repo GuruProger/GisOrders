@@ -1,6 +1,8 @@
 import { apiRequest } from './client'
 import type { User } from './types'
 
+const JSON_HEADERS = { 'Content-Type': 'application/json' }
+
 /** Public profile returned for users other than yourself or an admin. */
 export interface PublicUser {
   id: number
@@ -84,4 +86,40 @@ export async function unblockUser(id: number): Promise<User> {
 /** Deletes a user (administrators only). */
 export async function deleteUser(id: number): Promise<void> {
   await apiRequest<null>(`/users/${id}`, { method: 'DELETE' })
+}
+
+/** Active auto-search area of the current executor, or `null` when disabled. */
+export interface AutoSearch {
+  enabled: boolean
+  lat: number
+  lon: number
+  radius_km: number
+}
+
+/** Payload used to enable or move the current user's auto-search. */
+export interface AutoSearchInput {
+  lat: number
+  lon: number
+  radius_km: number
+}
+
+/** `GET /users/me/auto-search` — `null` means auto-search is disabled. */
+export async function fetchAutoSearch(): Promise<AutoSearch | null> {
+  const { data } = await apiRequest<AutoSearch | null>('/users/me/auto-search')
+  return data
+}
+
+/** `PUT /users/me/auto-search` — enables or updates the auto-search area. */
+export async function saveAutoSearch(input: AutoSearchInput): Promise<AutoSearch> {
+  const { data } = await apiRequest<AutoSearch>('/users/me/auto-search', {
+    method: 'PUT',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(input),
+  })
+  return data
+}
+
+/** `DELETE /users/me/auto-search` — disables auto-search (push stays on). */
+export async function deleteAutoSearch(): Promise<void> {
+  await apiRequest<null>('/users/me/auto-search', { method: 'DELETE' })
 }

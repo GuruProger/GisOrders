@@ -56,9 +56,21 @@ async def db(setup_database) -> AsyncGenerator[AsyncSession, None]:
     transaction = await connection.begin()
 
     async def _override_session():
-        session = AsyncSession(bind=connection, expire_on_commit=False)
+        # create_savepoint: commit/rollback запроса работают как SAVEPOINT и не
+        # разрушают внешнюю транзакцию теста. Иначе rollback в запросе (например,
+        # освобождение соединения на время push-рассылки) откатывал бы фикстуры.
+        session = AsyncSession(
+            bind=connection,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
         try:
             yield session
+            # Как session_getter в production: фиксируем изменения запроса.
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
         finally:
             await session.close()
 
@@ -66,7 +78,11 @@ async def db(setup_database) -> AsyncGenerator[AsyncSession, None]:
     app.dependency_overrides[db_helper] = _override_session
     app.dependency_overrides[db_helper.session_getter] = _override_session
 
-    session = AsyncSession(bind=connection, expire_on_commit=False)
+    session = AsyncSession(
+        bind=connection,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
 
     try:
         yield session
@@ -88,15 +104,27 @@ async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 def reset_rate_limiters():
     """Лимиты живут в памяти процесса - сбрасываем их между тестами."""
     from api.v1.uploads.routers import upload_limiter
-    from api.v1.users.routers import login_limiter, register_limiter
+    from api.v1.users.routers import (
+        auto_search_limiter,
+        forgot_password_limiter,
+        login_limiter,
+        push_subscribe_limiter,
+        register_limiter,
+    )
 
-    login_limiter.reset()
-    register_limiter.reset()
-    upload_limiter.reset()
+    limiters = (
+        login_limiter,
+        register_limiter,
+        forgot_password_limiter,
+        push_subscribe_limiter,
+        auto_search_limiter,
+        upload_limiter,
+    )
+    for limiter in limiters:
+        limiter.reset()
     yield
-    login_limiter.reset()
-    register_limiter.reset()
-    upload_limiter.reset()
+    for limiter in limiters:
+        limiter.reset()
 
 
 @pytest_asyncio.fixture

@@ -1,7 +1,18 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, false, true
+from sqlalchemy import (
+	Boolean,
+	CheckConstraint,
+	DateTime,
+	Float,
+	ForeignKey,
+	Integer,
+	String,
+	UniqueConstraint,
+	false,
+	true,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from core.database import Base
@@ -69,6 +80,14 @@ class User(Base):
 		cascade="all, delete-orphan",
 	)
 
+	# Настройки авто-поиска заказов рядом с пользователем
+	auto_search_subscription: Mapped[Optional["AutoSearchSubscription"]] = relationship(
+		"AutoSearchSubscription",
+		back_populates="user",
+		cascade="all, delete-orphan",
+		uselist=False,
+	)
+
 
 class RefreshToken(Base):
 	"""Opaque refresh-токен; в базе хранится только его SHA-256."""
@@ -122,3 +141,51 @@ class PushSubscription(Base):
 	)
 
 	user: Mapped["User"] = relationship("User", back_populates="push_subscriptions")
+
+	__table_args__ = (
+		UniqueConstraint(
+			"endpoint",
+			name="uq_push_subscriptions_endpoint",
+		),
+	)
+
+
+class AutoSearchSubscription(Base):
+	"""Настройки автоматического поиска заказов рядом с пользователем."""
+
+	__tablename__ = "auto_search_subscriptions"
+
+	user_id: Mapped[int] = mapped_column(
+		Integer,
+		ForeignKey("user.id", ondelete="CASCADE"),
+		primary_key=True,
+	)
+	enabled: Mapped[bool] = mapped_column(
+		Boolean, default=True, server_default=true(), nullable=False
+	)
+	lat: Mapped[float] = mapped_column(Float, nullable=False)
+	lon: Mapped[float] = mapped_column(Float, nullable=False)
+	radius_km: Mapped[int] = mapped_column(Integer, nullable=False)
+	created_at: Mapped[datetime] = mapped_column(
+		DateTime(timezone=True), default=utcnow, nullable=False
+	)
+	updated_at: Mapped[datetime] = mapped_column(
+		DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+	)
+
+	user: Mapped["User"] = relationship("User", back_populates="auto_search_subscription")
+
+	__table_args__ = (
+		CheckConstraint(
+			"lat >= -90 AND lat <= 90",
+			name="lat_range",
+		),
+		CheckConstraint(
+			"lon >= -180 AND lon <= 180",
+			name="lon_range",
+		),
+		CheckConstraint(
+			"radius_km >= 1 AND radius_km <= 50",
+			name="radius_km_range",
+		),
+	)

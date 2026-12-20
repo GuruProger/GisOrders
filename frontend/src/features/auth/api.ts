@@ -46,6 +46,17 @@ export async function logout(): Promise<void> {
     // this same-origin request; no token is read from JS or put in the body.
     await apiRequest<null>('/users/logout', { method: 'POST' })
   } finally {
+    // Remove the browser subscription while the access token is still in the
+    // session: `clear()` below drops it, so the cleanup in providers/push.ts
+    // would otherwise call the backend unauthenticated and get a 401.
+    const endpoint = useSession.getState().pushSubscription?.endpoint
+    if (endpoint) {
+      try {
+        await unsubscribePush(endpoint)
+      } catch {
+        // Best-effort: the local session is cleared regardless.
+      }
+    }
     // The local session is over even when the server call fails.
     useSession.getState().clear()
   }

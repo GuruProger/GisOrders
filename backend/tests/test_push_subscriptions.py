@@ -2,16 +2,33 @@ import base64
 import os
 
 import pytest
+from sqlalchemy import select, text
 
 import api.v1.users.services as users_services
 from api.v1.users.models import PushSubscription
 from api.v1.users.services import PushSubscriptionService
 from core.config import settings
+from core.errors import BusinessRuleError
 
 SUBSCRIBE_API = "/api/v1/users/push/subscribe"
 SUBSCRIPTIONS_API = "/api/v1/users/push/subscriptions"
 
 PASSWORD = "test1234"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_push_delivery(monkeypatch):
+	"""Изолирует тесты от реальной сети даже при заданных в .env VAPID ключах."""
+	monkeypatch.setattr(settings, "vapid_private_key", None)
+	monkeypatch.setattr(settings, "vapid_public_key", None)
+	attempts: list[tuple] = []
+
+	def _no_network(*args, **kwargs):
+		attempts.append((args, kwargs))
+
+	monkeypatch.setattr(users_services, "webpush", _no_network)
+	yield
+	assert attempts == [], "Тест попытался отправить реальный Web Push"
 
 
 def _b64(raw: bytes) -> str:
@@ -49,6 +66,21 @@ async def test_subscribe_push_creates_subscription(client, db, customer, cust_he
     assert data["user_agent"] == SUBSCRIPTION_PAYLOAD["user_agent"]
     assert "id" in data
     assert "created_at" in data
+
+
+@pytest.mark.asyncio
+async def test_subscribe_push_accepts_chrome_fcm_host(client, db, customer, cust_headers):
+    """Chrome выдаёт endpoint на jmt*.google.com — он должен проходить allowlist."""
+    resp = await client.post(
+        SUBSCRIBE_API,
+        json={
+            **SUBSCRIPTION_PAYLOAD,
+            "endpoint": "https://jmt17.google.com/fcm/send/chrome-endpoint",
+        },
+        headers=cust_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["endpoint"] == "https://jmt17.google.com/fcm/send/chrome-endpoint"
 
 
 @pytest.mark.asyncio
@@ -280,17 +312,17 @@ async def test_subscribe_push_rejects_invalid_keys(
 async def test_push_subscription_limit_is_enforced(
     client, db, customer, cust_headers
 ):
-    """Не больше push_max_subscriptions_per_user новых endpoint, апдейт работает."""
-    from api.v1.users.routers import push_subscribe_limiter
+    """Не больше push_max_subscriptions_per_user новых endpoint, апдейт работает.
 
+    Лимит подписок (400) не зависит от часового лимитера (429): запросов здесь
+    заведомо меньше 60.
+    """
     limit = settings.push_max_subscriptions_per_user
     endpoints = [
         f"https://fcm.googleapis.com/fcm/send/limit-{i}"
         for i in range(limit)
     ]
-    push_subscribe_limiter.reset()
     for endpoint in endpoints:
-        push_subscribe_limiter.reset()
         resp = await client.post(
             SUBSCRIBE_API,
             json={**SUBSCRIPTION_PAYLOAD, "endpoint": endpoint},
@@ -298,7 +330,6 @@ async def test_push_subscription_limit_is_enforced(
         )
         assert resp.status_code == 200, resp.text
 
-    push_subscribe_limiter.reset()
     resp = await client.post(
         SUBSCRIBE_API,
         json={
@@ -311,13 +342,38 @@ async def test_push_subscription_limit_is_enforced(
     assert resp.json()["error_code"] == "push_subscription_limit"
 
     # Повторная подписка на уже существующий endpoint не считается новой.
-    push_subscribe_limiter.reset()
     resp = await client.post(
         SUBSCRIBE_API,
         json={**SUBSCRIPTION_PAYLOAD, "endpoint": endpoints[0]},
         headers=cust_headers,
     )
     assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_push_subscribe_rate_limit_allows_repeated_mounts(
+    client, db, customer, cust_headers
+):
+    """Идемпотентный registerPush при каждом монтировании UI не упирается в 429."""
+    from api.v1.users.routers import push_subscribe_limiter
+
+    assert push_subscribe_limiter.limit == 60
+
+    for _ in range(push_subscribe_limiter.limit):
+        resp = await client.post(
+            SUBSCRIBE_API,
+            json=SUBSCRIPTION_PAYLOAD,
+            headers=cust_headers,
+        )
+        assert resp.status_code == 200, resp.text
+
+    limited = await client.post(
+        SUBSCRIBE_API,
+        json=SUBSCRIPTION_PAYLOAD,
+        headers=cust_headers,
+    )
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["error_code"] == "rate_limited"
 
 
 @pytest.mark.asyncio
@@ -349,4 +405,237 @@ async def test_send_push_notification_passes_configured_timeout(
 
     assert result is True
     assert captured["timeout"] == 7.5
+
+
+@pytest.mark.asyncio
+async def test_push_subscription_unique_constraint_exists(db):
+    """Endpoint глобально уникален: одна подписка на устройство."""
+    result = await db.execute(
+        text(
+            """
+            SELECT conname
+            FROM pg_constraint
+            WHERE conrelid = 'push_subscriptions'::regclass
+              AND contype = 'u'
+            """
+        )
+    )
+    names = {row[0] for row in result.all()}
+    assert "uq_push_subscriptions_endpoint" in names
+    assert "uq_push_subscriptions_user_id_endpoint" not in names
+
+
+@pytest.mark.asyncio
+async def test_duplicate_endpoint_insert_is_rejected_by_db(db, customer, executor):
+    """БД не даёт сохранить один endpoint за двумя аккаунтами."""
+    from sqlalchemy.exc import IntegrityError
+
+    await PushSubscriptionService.create_or_update(
+        db,
+        customer.id,
+        SUBSCRIPTION_PAYLOAD["endpoint"],
+        SUBSCRIPTION_PAYLOAD["p256dh_key"],
+        SUBSCRIPTION_PAYLOAD["auth_key"],
+    )
+
+    duplicate = PushSubscription(
+        user_id=executor.id,
+        endpoint=SUBSCRIPTION_PAYLOAD["endpoint"],
+        p256dh_key=make_p256dh_key(),
+        auth_key=make_auth_key(),
+    )
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            db.add(duplicate)
+            await db.flush()
+
+
+@pytest.mark.asyncio
+async def test_create_or_update_upserts_existing_endpoint_atomically(db, customer):
+    """Повторный create_or_update обновляет ту же строку через ON CONFLICT."""
+    first = await PushSubscriptionService.create_or_update(
+        db,
+        customer.id,
+        SUBSCRIPTION_PAYLOAD["endpoint"],
+        SUBSCRIPTION_PAYLOAD["p256dh_key"],
+        SUBSCRIPTION_PAYLOAD["auth_key"],
+        "UA-1",
+    )
+    first_id = first.id
+    created_at = first.created_at
+
+    new_p256dh = make_p256dh_key()
+    new_auth = make_auth_key()
+    second = await PushSubscriptionService.create_or_update(
+        db,
+        customer.id,
+        SUBSCRIPTION_PAYLOAD["endpoint"],
+        new_p256dh,
+        new_auth,
+        "UA-2",
+    )
+
+    assert second.id == first_id
+    assert second.p256dh_key == new_p256dh
+    assert second.auth_key == new_auth
+    assert second.user_agent == "UA-2"
+    assert second.created_at == created_at
+
+    rows = (
+        await db.execute(
+            select(PushSubscription).where(
+                PushSubscription.user_id == customer.id,
+                PushSubscription.endpoint == SUBSCRIPTION_PAYLOAD["endpoint"],
+            )
+        )
+    ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].p256dh_key == new_p256dh
+
+
+@pytest.mark.asyncio
+async def test_create_or_update_enforces_limit_only_for_new_endpoint(
+    db, customer, monkeypatch
+):
+    """Лимит срабатывает только на новый endpoint, обновление — нет."""
+    monkeypatch.setattr(settings, "push_max_subscriptions_per_user", 2)
+    endpoint_one = "https://fcm.googleapis.com/fcm/send/limit-service-1"
+    endpoint_two = "https://fcm.googleapis.com/fcm/send/limit-service-2"
+    endpoint_three = "https://fcm.googleapis.com/fcm/send/limit-service-3"
+
+    await PushSubscriptionService.create_or_update(
+        db,
+        customer.id,
+        endpoint_one,
+        make_p256dh_key(),
+        make_auth_key(),
+    )
+    await PushSubscriptionService.create_or_update(
+        db,
+        customer.id,
+        endpoint_two,
+        make_p256dh_key(),
+        make_auth_key(),
+    )
+
+    # Обновление существующего endpoint при достигнутом лимите разрешено.
+    updated = await PushSubscriptionService.create_or_update(
+        db,
+        customer.id,
+        endpoint_one,
+        make_p256dh_key(),
+        make_auth_key(),
+        "UA-updated",
+    )
+    assert updated.endpoint == endpoint_one
+
+    with pytest.raises(BusinessRuleError) as exc_info:
+        await PushSubscriptionService.create_or_update(
+            db,
+            customer.id,
+            endpoint_three,
+            make_p256dh_key(),
+            make_auth_key(),
+        )
+    assert exc_info.value.code == "push_subscription_limit"
+
+
+@pytest.mark.asyncio
+async def test_push_subscription_is_isolated_between_users(
+    client, db, customer, executor, cust_headers, exec_headers
+):
+    """Чужой пользователь не видит и не может удалить подписку владельца."""
+    resp = await client.post(
+        SUBSCRIBE_API,
+        json=SUBSCRIPTION_PAYLOAD,
+        headers=cust_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    other_list = await client.get(SUBSCRIPTIONS_API, headers=exec_headers)
+    assert other_list.status_code == 200
+    assert other_list.json() == []
+
+    foreign_delete = await client.delete(
+        SUBSCRIBE_API,
+        params={"endpoint": SUBSCRIPTION_PAYLOAD["endpoint"]},
+        headers=exec_headers,
+    )
+    assert foreign_delete.status_code == 404, foreign_delete.text
+
+    own_list = await client.get(SUBSCRIPTIONS_API, headers=cust_headers)
+    assert own_list.status_code == 200
+    assert [sub["endpoint"] for sub in own_list.json()] == [
+        SUBSCRIPTION_PAYLOAD["endpoint"]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_subscribe_moves_endpoint_from_another_user(
+    client, db, customer, executor, cust_headers, exec_headers
+):
+    """Один browser endpoint принадлежит только последнему подписавшемуся аккаунту."""
+    first = await client.post(
+        SUBSCRIBE_API,
+        json=SUBSCRIPTION_PAYLOAD,
+        headers=cust_headers,
+    )
+    assert first.status_code == 200, first.text
+
+    second = await client.post(
+        SUBSCRIBE_API,
+        json=SUBSCRIPTION_PAYLOAD,
+        headers=exec_headers,
+    )
+    assert second.status_code == 200, second.text
+
+    rows = (
+        await db.execute(
+            select(PushSubscription).where(
+                PushSubscription.endpoint == SUBSCRIPTION_PAYLOAD["endpoint"]
+            )
+        )
+    ).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].user_id == executor.id
+
+    old_owner_list = await client.get(SUBSCRIPTIONS_API, headers=cust_headers)
+    assert old_owner_list.status_code == 200
+    assert old_owner_list.json() == []
+
+    new_owner_list = await client.get(SUBSCRIPTIONS_API, headers=exec_headers)
+    assert new_owner_list.status_code == 200
+    assert [sub["endpoint"] for sub in new_owner_list.json()] == [
+        SUBSCRIPTION_PAYLOAD["endpoint"]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reassigned_endpoint_is_not_used_for_old_owner(
+    client, db, customer, executor, cust_headers, exec_headers, monkeypatch
+):
+    """После переноса endpoint push старому владельцу не уходит на это устройство."""
+    calls: list[dict] = []
+
+    def fake_webpush(**kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(users_services, "webpush", fake_webpush)
+    monkeypatch.setattr(settings, "vapid_private_key", "test-private")
+    monkeypatch.setattr(settings, "vapid_public_key", "test-public")
+
+    for headers in (cust_headers, exec_headers):
+        resp = await client.post(
+            SUBSCRIBE_API,
+            json=SUBSCRIPTION_PAYLOAD,
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+
+    await PushSubscriptionService.notify_user(db, customer.id, {"type": "test"})
+    assert calls == []
+
+    await PushSubscriptionService.notify_user(db, executor.id, {"type": "test"})
+    assert len(calls) == 1
+    assert calls[0]["subscription_info"]["endpoint"] == SUBSCRIPTION_PAYLOAD["endpoint"]
 

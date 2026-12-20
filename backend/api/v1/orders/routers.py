@@ -56,6 +56,10 @@ async def create_order(
 ):
 	order = await OrderService.create_order(session, order_data, current_user.id)
 	await session.commit()
+	# Уведомляем подписчиков авто-поиска только после успешного коммита:
+	# откатившийся заказ не должен порождать push, а ошибки доставки не
+	# должны ломать создание заказа.
+	await OrderService.notify_nearby_users(session, order)
 	return order
 
 

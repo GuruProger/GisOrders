@@ -84,6 +84,8 @@ services:
     build:
       context: ./frontend
       pull: true
+      args:
+        VITE_VAPID_PUBLIC_KEY: ${VITE_VAPID_PUBLIC_KEY:-}
     restart: unless-stopped
     read_only: true
     # nginx needs writable temp and runtime paths; the master still binds :80 as
