@@ -194,12 +194,14 @@ test('reconnects after an unexpected close with a fresh token', async () => {
 test('stops reconnecting after 4403 and reports the access error', async () => {
   vi.useFakeTimers()
   const onError = vi.fn()
+  const onStopped = vi.fn()
   const socket = createChatSocket({
     chatId: 1,
     getToken: () => 'token',
     onEvent: () => undefined,
     onStatus: () => undefined,
     onError,
+    onStopped,
   })
 
   const ws = FakeWebSocket.last()
@@ -208,6 +210,9 @@ test('stops reconnecting after 4403 and reports the access error', async () => {
   await vi.advanceTimersByTimeAsync(60000)
 
   expect(onError).toHaveBeenCalledWith('Нет доступа к чату')
+  expect(onStopped).toHaveBeenCalledTimes(1)
+  expect(onStopped).toHaveBeenCalledWith('no-access')
+  expect(socket.isStopped()).toBe(true)
   expect(FakeWebSocket.instances).toHaveLength(1)
   socket.close()
 })
@@ -309,12 +314,14 @@ test('typing and read frames are ignored while offline', () => {
 test('stops reconnecting after 4404 and reports the access error', async () => {
   vi.useFakeTimers()
   const onError = vi.fn()
+  const onStopped = vi.fn()
   const socket = createChatSocket({
     chatId: 1,
     getToken: () => 'token',
     onEvent: () => undefined,
     onStatus: () => undefined,
     onError,
+    onStopped,
   })
 
   const ws = FakeWebSocket.last()
@@ -323,6 +330,8 @@ test('stops reconnecting after 4404 and reports the access error', async () => {
   await vi.advanceTimersByTimeAsync(60000)
 
   expect(onError).toHaveBeenCalledWith('Нет доступа к чату')
+  expect(onStopped).toHaveBeenCalledWith('no-access')
+  expect(socket.isStopped()).toBe(true)
   expect(FakeWebSocket.instances).toHaveLength(1)
   socket.close()
 })
@@ -331,12 +340,14 @@ test('stops and reports an auth error when the token refresh fails on 4401', asy
   vi.useFakeTimers()
   refreshSession.mockRejectedValue(new Error('network down'))
   const onError = vi.fn()
+  const onStopped = vi.fn()
   const socket = createChatSocket({
     chatId: 1,
     getToken: () => 'token',
     onEvent: () => undefined,
     onStatus: () => undefined,
     onError,
+    onStopped,
   })
 
   const ws = FakeWebSocket.last()
@@ -346,8 +357,40 @@ test('stops and reports an auth error when the token refresh fails on 4401', asy
   await flushPromises()
 
   expect(onError).toHaveBeenCalledWith('Не удалось авторизоваться')
+  expect(onStopped).toHaveBeenCalledWith('auth-failed')
+  expect(socket.isStopped()).toBe(true)
 
   await vi.advanceTimersByTimeAsync(60000)
   expect(FakeWebSocket.instances).toHaveLength(1)
   socket.close()
+})
+
+test('a transient close never reports a terminal stop and still reconnects', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  const onStopped = vi.fn()
+  const socket = createChatSocket({
+    chatId: 1,
+    getToken: () => 'token',
+    onEvent: () => undefined,
+    onStatus: () => undefined,
+    onStopped,
+  })
+
+  const first = FakeWebSocket.last()
+  first.open()
+  first.serverClose(1006)
+
+  expect(onStopped).not.toHaveBeenCalled()
+  expect(socket.isStopped()).toBe(false)
+
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(FakeWebSocket.instances).toHaveLength(2)
+  const second = FakeWebSocket.last()
+  second.open()
+  second.receive({ type: 'auth.ok', chat_id: 1, user_id: 2 })
+  expect(socket.isStopped()).toBe(false)
+  socket.close()
+  // An explicit close by the caller is not a terminal server stop.
+  expect(onStopped).not.toHaveBeenCalled()
 })

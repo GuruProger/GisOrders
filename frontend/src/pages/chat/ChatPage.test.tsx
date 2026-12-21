@@ -179,11 +179,11 @@ afterEach(() => {
 
 afterAll(() => server.close())
 
-test('sends optimistically and removes the message when the api fails', async () => {
+test('sends optimistically, rolls back on an api failure and restores the draft', async () => {
   server.use(
     http.post('/api/v1/chats/1/messages', async () => {
       await new Promise((resolve) => setTimeout(resolve, 80))
-      return HttpResponse.json({ detail: 'Ошибка сервера' }, { status: 500 })
+      return HttpResponse.json({ detail: 'Сообщение слишком длинное' }, { status: 422 })
     }),
   )
 
@@ -191,15 +191,24 @@ test('sends optimistically and removes the message when the api fails', async ()
   await screen.findByText('Иван')
   openSocket()
 
-  await userEvent.type(screen.getByLabelText('Сообщение'), 'Новое сообщение')
+  const textarea = screen.getByLabelText('Сообщение')
+  await userEvent.type(textarea, 'Новое сообщение')
   await userEvent.click(screen.getByRole('button', { name: 'Отправить' }))
 
   expect(screen.getByText('Новое сообщение')).toBeInTheDocument()
 
-  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось отправить')
-  expect(screen.queryByText('Новое сообщение')).not.toBeInTheDocument()
+  // The backend reason wins over a generic text and is linked to the field.
+  expect(await screen.findByRole('alert')).toHaveTextContent('Сообщение слишком длинное')
+  expect(screen.queryByText('Новое сообщение', { selector: 'p' })).not.toBeInTheDocument()
+  expect(textarea).toHaveValue('Новое сообщение')
+  expect(textarea).toHaveAttribute('aria-describedby', 'chat-send-error')
+  expect(textarea).toHaveAccessibleDescription('Сообщение слишком длинное')
   // A rollback must not clear the conversation that was already loaded.
   expect(screen.getByText('Добрый день')).toBeInTheDocument()
+
+  // Typing clears the error as before.
+  await userEvent.type(textarea, '!')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
 test('groups messages by day and renders own messages on the right', async () => {
@@ -692,10 +701,14 @@ test('rolls back a queued message when its online flush hits a network error', a
   })
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось отправить')
-  expect(screen.queryByText('Сбойная отправка')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Отправить' })).toBeDisabled()
+  expect(screen.queryByText('Сбойная отправка', { selector: 'p' })).not.toBeInTheDocument()
+  // The failed text is returned to the composer ready for another attempt.
+  const textarea = screen.getByLabelText('Сообщение')
+  expect(textarea).toHaveValue('Сбойная отправка')
+  expect(screen.getByRole('button', { name: 'Отправить' })).toBeEnabled()
 
-  await userEvent.type(screen.getByLabelText('Сообщение'), 'Вторая попытка')
+  await userEvent.clear(textarea)
+  await userEvent.type(textarea, 'Вторая попытка')
   const retry = screen.getByRole('button', { name: 'Отправить' })
   expect(retry).toBeEnabled()
   await userEvent.click(retry)
@@ -786,9 +799,11 @@ test('rollback removes only the failed optimistic message', async () => {
     pendingResponses[1]?.(HttpResponse.json({ detail: 'Ошибка' }, { status: 500 }))
   })
 
-  expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось отправить')
-  expect(screen.queryByText('Второе')).not.toBeInTheDocument()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Ошибка')
+  expect(screen.queryByText('Второе', { selector: 'p' })).not.toBeInTheDocument()
   expect(screen.getByText('Первое')).toBeInTheDocument()
+  // The failed second message is restored only because the draft is empty.
+  expect(screen.getByLabelText('Сообщение')).toHaveValue('Второе')
 })
 
 test('resets the draft and transient messages when switching chats', async () => {
@@ -1363,4 +1378,271 @@ test('shows one day separator per section even when both authors write', async (
 
   expect(screen.getAllByText('Сегодня')).toHaveLength(1)
   expect(screen.queryByText('Вчера')).not.toBeInTheDocument()
+})
+
+test('restores a failed draft without clobbering newer typing', async () => {
+  const pendingResponses: Array<(response: Response) => void> = []
+  server.use(
+    http.post(
+      '/api/v1/chats/1/messages',
+      () =>
+        new Promise<Response>((resolve) => {
+          pendingResponses.push(resolve)
+        }),
+    ),
+  )
+
+  renderPage()
+  await screen.findByText('Иван')
+  openSocket()
+
+  const textarea = screen.getByLabelText('Сообщение')
+  await userEvent.type(textarea, 'Первая попытка')
+  await userEvent.click(screen.getByRole('button', { name: 'Отправить' }))
+  await waitFor(() => expect(pendingResponses).toHaveLength(1))
+
+  // The user already started a new message while the first one is in flight.
+  await userEvent.type(textarea, 'Новый черновик')
+
+  await act(async () => {
+    pendingResponses[0]?.(HttpResponse.json({ detail: 'Ошибка отправки' }, { status: 500 }))
+  })
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Ошибка отправки')
+  expect(textarea).toHaveValue('Новый черновик')
+})
+
+test('shows the backend reason when a queued message fails to flush', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  server.use(
+    http.post('/api/v1/chats/1/messages', () =>
+      HttpResponse.json({ detail: 'Чат закрыт' }, { status: 409 }),
+    ),
+  )
+
+  renderPage()
+  await screen.findByText('Иван')
+  const first = openSocket()
+  act(() => {
+    first.serverClose(1006)
+  })
+  expect(await screen.findByText('Нет связи, переподключаемся')).toBeInTheDocument()
+
+  await userEvent.type(screen.getByLabelText('Сообщение'), 'Не уйдёт')
+  await userEvent.click(screen.getByRole('button', { name: 'Отправить' }))
+  expect(bubble('Не уйдёт')).toHaveAttribute('data-pending', 'true')
+
+  await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2), { timeout: 3000 })
+  const second = FakeWebSocket.last()
+  act(() => {
+    second.open()
+    second.receive({ type: 'auth.ok', chat_id: 1, user_id: user.id })
+  })
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Чат закрыт')
+  expect(screen.queryByText('Не уйдёт', { selector: 'p' })).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Сообщение')).toHaveValue('Не уйдёт')
+})
+
+test('labels a queued message «Ждёт связи» and an in-flight flush «Отправляется…»', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  const saved: Message = {
+    id: 560,
+    chat_id: 1,
+    sender_id: user.id,
+    text: 'Жду связи',
+    is_read: false,
+    created_at: localIso(0, 10),
+  }
+  const responses: Array<(response: Response) => void> = []
+  server.use(
+    http.post(
+      '/api/v1/chats/1/messages',
+      () =>
+        new Promise<Response>((resolve) => {
+          responses.push(resolve)
+        }),
+    ),
+  )
+
+  renderPage()
+  await screen.findByText('Иван')
+  const first = openSocket()
+  act(() => {
+    first.serverClose(1006)
+  })
+  expect(await screen.findByText('Нет связи, переподключаемся')).toBeInTheDocument()
+
+  await userEvent.type(screen.getByLabelText('Сообщение'), 'Жду связи')
+  await userEvent.click(screen.getByRole('button', { name: 'Отправить' }))
+
+  const queued = bubble('Жду связи')
+  expect(queued).toHaveAttribute('data-pending', 'true')
+  expect(queued).toHaveAttribute('data-flushing', 'false')
+  expect(queued).toHaveTextContent('Ждёт связи')
+  expect(queued).not.toHaveTextContent('Отправляется…')
+
+  await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2), { timeout: 3000 })
+  const second = FakeWebSocket.last()
+  act(() => {
+    second.open()
+    second.receive({ type: 'auth.ok', chat_id: 1, user_id: user.id })
+  })
+
+  await waitFor(() => expect(responses).toHaveLength(1))
+  const inFlight = bubble('Жду связи')
+  expect(inFlight).toHaveAttribute('data-pending', 'true')
+  expect(inFlight).toHaveAttribute('data-flushing', 'true')
+  expect(inFlight).toHaveTextContent('Отправляется…')
+  expect(inFlight).not.toHaveTextContent('Ждёт связи')
+
+  await act(async () => {
+    responses[0]?.(HttpResponse.json(saved))
+  })
+  await waitFor(() => expect(bubble('Жду связи')).toHaveAttribute('data-pending', 'false'))
+  const delivered = bubble('Жду связи')
+  expect(delivered).toHaveAttribute('data-flushing', 'false')
+  expect(delivered).not.toHaveTextContent('Отправляется…')
+  expect(delivered).not.toHaveTextContent('Ждёт связи')
+})
+
+test('blocks the composer and shows the no-access reason after a terminal socket error', async () => {
+  renderPage()
+  await screen.findByText('Иван')
+  const socket = openSocket()
+
+  act(() => {
+    socket.serverClose(4403)
+  })
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Нет доступа к чату')
+  expect(screen.getByText(/Отправка сообщений недоступна/)).toBeInTheDocument()
+  expect(screen.queryByText('Нет связи, переподключаемся')).not.toBeInTheDocument()
+
+  const textarea = screen.getByLabelText('Сообщение')
+  expect(textarea).toBeDisabled()
+  expect(textarea).toHaveAccessibleDescription(/Отправка сообщений недоступна/)
+  expect(screen.getByRole('button', { name: 'Отправить' })).toBeDisabled()
+
+  // Nothing may be queued any more: a message here would never flush.
+  fireEvent.change(textarea, { target: { value: 'Не отправить' } })
+  fireEvent.submit(textarea.closest('form') as HTMLFormElement)
+  expect(getPendingMessage(1)).toBeNull()
+  expect(screen.queryByText('Не отправить', { selector: 'p' })).not.toBeInTheDocument()
+})
+
+test('returns a queued message to the draft when access is lost on reconnect', async () => {
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+
+  renderPage()
+  await screen.findByText('Иван')
+  const first = openSocket()
+  act(() => {
+    first.serverClose(1006)
+  })
+  expect(await screen.findByText('Нет связи, переподключаемся')).toBeInTheDocument()
+
+  await userEvent.type(screen.getByLabelText('Сообщение'), 'Офлайн-черновик')
+  await userEvent.click(screen.getByRole('button', { name: 'Отправить' }))
+  expect(bubble('Офлайн-черновик')).toHaveAttribute('data-pending', 'true')
+
+  act(() => {
+    window.dispatchEvent(new Event('online'))
+  })
+  expect(FakeWebSocket.instances).toHaveLength(2)
+  const second = FakeWebSocket.last()
+  act(() => {
+    second.serverClose(4403)
+  })
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Нет доступа к чату')
+  expect(getPendingMessage(1)).toBeNull()
+  expect(screen.queryByText('Офлайн-черновик', { selector: 'p' })).not.toBeInTheDocument()
+  const textarea = screen.getByLabelText('Сообщение')
+  expect(textarea).toHaveValue('Офлайн-черновик')
+  expect(textarea).toBeDisabled()
+})
+
+test('shows a neutral placeholder while the profile is not loaded', async () => {
+  useSession.setState({ user: null, status: 'authenticated' })
+  let userRequests = 0
+  server.use(
+    http.get('/api/v1/users/:id', ({ params }) => {
+      userRequests += 1
+      return HttpResponse.json({ id: Number(params.id), username: 'Не должен загружаться' })
+    }),
+  )
+
+  renderPage()
+
+  expect(await screen.findByRole('heading', { name: 'Собеседник' })).toBeInTheDocument()
+  expect(screen.getByText('Загружаем профиль…')).toHaveAttribute('role', 'status')
+  expect(screen.queryByText('Пользователь #3')).not.toBeInTheDocument()
+  expect(screen.queryByText('Не должен загружаться')).not.toBeInTheDocument()
+  expect(userRequests).toBe(0)
+  // Bubbles are not attributed to "me" until the own profile arrives.
+  expect(bubble('Здравствуйте')).toHaveAttribute('data-own', 'false')
+  await vi.waitFor(() => expect(document.title).toBe('Чат — GisOrders'))
+})
+
+test('exposes the conversation as an accessible log with a labelled composer', async () => {
+  renderPage()
+  await screen.findByText('Иван')
+  const socket = openSocket()
+
+  const log = screen.getByRole('log', { name: 'Сообщения чата' })
+  expect(log).toHaveAttribute('aria-live', 'polite')
+  expect(log).toHaveAttribute('aria-relevant', 'additions')
+  expect(log).toHaveTextContent('Добрый день')
+
+  expect(screen.getByRole('form', { name: 'Новое сообщение' })).toBeInTheDocument()
+  expect(screen.getByLabelText('Сообщение')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Отправить' })).toBeInTheDocument()
+
+  act(() => {
+    socket.receive({
+      type: 'message.created',
+      message: {
+        id: 95,
+        chat_id: 1,
+        sender_id: 3,
+        text: 'Новое входящее',
+        is_read: false,
+        created_at: localIso(0, 12),
+      },
+    })
+  })
+
+  expect(log).toHaveTextContent('Новое входящее')
+  // The text lives in the log only once: no duplicate hidden announcer.
+  expect(screen.getAllByText('Новое входящее')).toHaveLength(1)
+})
+
+test('jumps to the latest message instantly when reduced motion is requested', async () => {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })),
+  )
+
+  renderPage()
+  await screen.findByText('Иван')
+  openSocket()
+
+  const list = screen.getByTestId('chat-messages')
+  const scrollTo = vi.fn()
+  Object.defineProperty(list, 'scrollTo', { configurable: true, value: scrollTo })
+
+  setScrollGeometry(list, { scrollTop: 0, scrollHeight: 1200, clientHeight: 400 })
+  await userEvent.click(screen.getByRole('button', { name: 'К последнему сообщению' }))
+
+  expect(scrollTo).toHaveBeenCalledWith({ top: 1200, behavior: 'auto' })
 })

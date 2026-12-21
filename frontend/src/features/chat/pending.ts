@@ -62,6 +62,15 @@ export function tryBeginFlush(chatId: number, messageId: number): boolean {
   return true
 }
 
+/**
+ * True while the queued message has an in-flight POST. The UI uses it to tell
+ * «Отправляется…» (the request is really running) apart from «Ждёт связи»
+ * (the message is only parked in the queue).
+ */
+export function isFlushInFlight(chatId: number, messageId: number): boolean {
+  return flushing.has(flushKey(chatId, messageId))
+}
+
 /** Releases the in-flight reservation after the POST settles. */
 export function endFlush(chatId: number, messageId: number): void {
   if (!flushing.delete(flushKey(chatId, messageId))) return

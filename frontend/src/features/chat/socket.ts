@@ -6,12 +6,21 @@ export type ChatEvent =
   | { type: 'message.read'; chat_id: number; user_id: number; count: number }
   | { type: 'typing'; chat_id: number; user_id: number; is_typing: boolean }
 
+/**
+ * Why the socket gave up for good. `no-access` is a closed conversation or a
+ * revoked membership (4403/4404); `auth-failed` means the session could not be
+ * refreshed. Neither is transient, so the composer must stop accepting text.
+ */
+export type ChatSocketStopReason = 'no-access' | 'auth-failed'
+
 export interface ChatSocketOptions {
   chatId: number
   getToken(): string | null
   onEvent(event: ChatEvent): void
   onStatus(status: 'online' | 'offline'): void
   onError?(message: string): void
+  /** Called once when the socket stops permanently; never for transient drops. */
+  onStopped?(reason: ChatSocketStopReason): void
 }
 
 export interface ChatSocket {
@@ -19,6 +28,8 @@ export interface ChatSocket {
   reconnectNow(): void
   sendTyping(isTyping: boolean): void
   sendRead(): void
+  /** True after a terminal stop (no access / failed auth); reconnects are off. */
+  isStopped(): boolean
 }
 
 const MAX_RECONNECT_DELAY = 30_000
@@ -121,6 +132,7 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
   let attempt = 0
   let closed = false
   let stopped = false
+  let terminal = false
   let refreshedOnce = false
 
   function clearTimer(): void {
@@ -128,6 +140,15 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
     }
+  }
+
+  /** Stops for good and reports why; transient drops never come here. */
+  function stop(reason: ChatSocketStopReason, message: string): void {
+    stopped = true
+    terminal = true
+    clearTimer()
+    options.onError?.(message)
+    options.onStopped?.(reason)
   }
 
   function scheduleReconnect(nextAttempt: number): void {
@@ -182,9 +203,7 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
       if (closed || stopped) return
 
       if (event.code === 4403 || event.code === 4404) {
-        stopped = true
-        clearTimer()
-        options.onError?.('Нет доступа к чату')
+        stop('no-access', 'Нет доступа к чату')
         return
       }
 
@@ -194,8 +213,7 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
         void refreshSession()
           .then(() => scheduleReconnect(0))
           .catch(() => {
-            stopped = true
-            options.onError?.('Не удалось авторизоваться')
+            stop('auth-failed', 'Не удалось авторизоваться')
           })
         return
       }
@@ -233,6 +251,9 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
     },
     sendRead() {
       send({ type: 'read' })
+    },
+    isStopped() {
+      return terminal
     },
   }
 }

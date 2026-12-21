@@ -85,6 +85,12 @@ export function ChatsPage() {
     <section className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-6">
       <h1 className="text-2xl font-semibold text-forest-900">Чаты</h1>
 
+      {meId === null ? (
+        <p role="status" className="rounded-xl bg-sage-100 px-3 py-2 text-sm text-muted-strong">
+          Загружаем профиль…
+        </p>
+      ) : null}
+
       {query.isLoading && (
         <>
           <Skeleton className="h-16 w-full" />
@@ -108,7 +114,11 @@ export function ChatsPage() {
       )}
 
       {chats.length > 0 && (
-        <ul className="flex flex-col gap-2">
+        <ul
+          className="flex flex-col gap-2"
+          aria-busy={meId === null ? 'true' : undefined}
+          data-profile-pending={meId === null ? 'true' : undefined}
+        >
           {chats.map((chat) => {
             const otherId = opponentId(chat, meId)
             const name =

@@ -24,11 +24,16 @@ import {
   endFlush,
   getFlushRevision,
   getPendingMessage,
+  isFlushInFlight,
   setPendingMessage,
   subscribePending,
   tryBeginFlush,
 } from '@/features/chat/pending'
-import { createChatSocket, type ChatSocket } from '@/features/chat/socket'
+import {
+  createChatSocket,
+  type ChatSocket,
+  type ChatSocketStopReason,
+} from '@/features/chat/socket'
 import { cn } from '@/shared/lib/cn'
 import { useDocumentTitle } from '@/shared/lib/use-document-title'
 import { Avatar } from '@/shared/ui/Avatar'
@@ -64,6 +69,22 @@ function isConnectionFailure(error: unknown): boolean {
   return !(error instanceof ApiError)
 }
 
+/** The backend already localises its reasons, so they win over a generic text. */
+function failureMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError && error.message.trim() ? error.message : fallback
+}
+
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+
+/**
+ * `matchMedia` is missing in jsdom, so the default is animation, matching the
+ * CSS default. Readers who asked for less motion get an instant jump.
+ */
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches
+}
+
 /** «Чат»: day-grouped timeline, optimistic sending and realtime updates. */
 export function ChatPage() {
   const { id: rawId } = useParams()
@@ -97,6 +118,9 @@ export function ChatPage() {
   const [status, setStatus] = useState<'online' | 'offline'>('online')
   const [connected, setConnected] = useState(false)
   const [connectionError, setConnectionError] = useState<string | null>(null)
+  // Set when the socket stopped for good (no access / failed auth): the chat
+  // can never be flushed again, so the composer has to be blocked.
+  const [accessLost, setAccessLost] = useState<ChatSocketStopReason | null>(null)
   const [typing, setTyping] = useState(false)
   const [onlineSignal, setOnlineSignal] = useState(0)
   // Visibility of the «Вниз» shortcut. The scroll position itself lives in a
@@ -120,8 +144,16 @@ export function ChatPage() {
 
   const chat = query.data
   const orderId = chat === undefined ? null : chat.order_id
+  // While the session is restored without a profile (`user === null`) the own
+  // side of the conversation is unknown: falling back to `customer_id` would
+  // show the user's own name as the opponent. Keep it neutral until the
+  // profile arrives.
   const opponentId =
-    chat === undefined ? null : chat.customer_id === myId ? chat.executor_id : chat.customer_id
+    chat === undefined || myId === null
+      ? null
+      : chat.customer_id === myId
+        ? chat.executor_id
+        : chat.customer_id
 
   const nameQuery = useQuery({
     queryKey: qk.users.detail(opponentId ?? 0),
@@ -188,6 +220,14 @@ export function ChatPage() {
     setTyping(false)
   }, [])
 
+  /**
+   * Returns a failed message to the composer. Only an empty draft is filled:
+   * text the user has already started typing is never overwritten.
+   */
+  const restoreDraft = useCallback((text: string) => {
+    setDraft((current) => (current.trim() === '' ? text : current))
+  }, [])
+
   // Async continuations (POST/flush) must never touch state after unmount.
   useEffect(() => {
     mountedRef.current = true
@@ -203,6 +243,7 @@ export function ChatPage() {
     setExtraMessages([])
     setSendError(null)
     setConnectionError(null)
+    setAccessLost(null)
     setConnected(false)
     setTyping(false)
     setShowJumpToLatest(false)
@@ -244,6 +285,10 @@ export function ChatPage() {
       onError: (message) => {
         if (!active) return
         setConnectionError(message)
+      },
+      onStopped: (reason) => {
+        if (!active) return
+        setAccessLost(reason)
       },
       onEvent: (event) => {
         if (!active) return
@@ -351,21 +396,33 @@ export function ChatPage() {
           ...current.filter((message) => message.id !== queued.id),
           saved,
         ])
-      } catch {
+      } catch (error) {
         // A failure after unmount must leave the message queued: the instance
         // that owned the POST can no longer show an error or a rollback.
         if (!mountedRef.current || currentChatId.current !== chatId) return
         // While the chat is open a failed flush must never wedge the
-        // composer: roll it back and let the user send again. While another
-        // chat is open the message stays queued for its own conversation.
+        // composer: roll it back, hand the text back and let the user send
+        // again. While another chat is open the message stays queued for its
+        // own conversation.
         clearPendingMessage(chatId, queued.id)
         setExtraMessages((current) => current.filter((message) => message.id !== queued.id))
-        setSendError('Не удалось отправить')
+        restoreDraft(queued.text)
+        setSendError(failureMessage(error, 'Не удалось отправить'))
       } finally {
         endFlush(chatId, queued.id)
       }
     })()
-  }, [connected, pending, flushRevision, onlineSignal, queryClient])
+  }, [connected, pending, flushRevision, onlineSignal, queryClient, restoreDraft])
+
+  // Access is gone for good: a queued message can never flush, so it must not
+  // stay stuck on «Ждёт связи». Hand its text back to the composer instead of
+  // dropping it silently.
+  useEffect(() => {
+    if (accessLost === null || pending === null) return
+    clearPendingMessage(pending.chat_id, pending.id)
+    setExtraMessages((current) => current.filter((message) => message.id !== pending.id))
+    restoreDraft(pending.text)
+  }, [accessLost, pending, restoreDraft])
 
   // Keep the view pinned to the newest message only for readers already there.
   useEffect(() => {
@@ -424,14 +481,20 @@ export function ChatPage() {
     // `scrollTo` is missing in older engines and in jsdom; scrolling by
     // assignment keeps the shortcut working without smooth animation there.
     if (typeof element.scrollTo === 'function') {
-      element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' })
+      element.scrollTo({
+        top: element.scrollHeight,
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
     } else {
       element.scrollTop = element.scrollHeight
     }
   }
 
   const canSend =
-    pending === null && draft.trim().length > 0 && draft.length <= MAX_TEXT_LENGTH
+    pending === null &&
+    accessLost === null &&
+    draft.trim().length > 0 &&
+    draft.length <= MAX_TEXT_LENGTH
 
   async function submit(): Promise<void> {
     if (!canSend) return
@@ -487,7 +550,10 @@ export function ChatPage() {
         setPendingMessage(chatId, temporary)
         return
       }
-      setSendError('Не удалось отправить')
+      // The server rejected the message: give the text back (unless the user
+      // is already writing something new) and show the backend's reason.
+      restoreDraft(text)
+      setSendError(failureMessage(error, 'Не удалось отправить'))
     }
   }
 
@@ -555,10 +621,12 @@ export function ChatPage() {
           ← К чатам
         </Link>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3" aria-busy={myId === null ? 'true' : undefined}>
           <Avatar name={name} className="size-10" />
           <div className="min-w-0">
-            <h1 className="truncate text-xl font-semibold text-forest-900">{name}</h1>
+            <h1 className="truncate text-xl font-semibold text-forest-900">
+              {name ?? 'Собеседник'}
+            </h1>
             <Link
               to={`/orders/${chat.order_id}`}
               className="inline-flex min-h-11 items-center text-sm text-moss-600 hover:underline focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:outline-none"
@@ -569,7 +637,32 @@ export function ChatPage() {
         </div>
       </header>
 
-      {connectionError ? (
+      {myId === null ? (
+        <p
+          role="status"
+          className="rounded-xl bg-sage-100 px-3 py-2 text-sm text-muted-strong"
+        >
+          Загружаем профиль…
+        </p>
+      ) : null}
+
+      {accessLost !== null ? (
+        <>
+          <p
+            role="alert"
+            className="rounded-xl bg-terracotta-50 px-3 py-2 text-sm text-terracotta-600"
+          >
+            {connectionError ?? 'Нет доступа к чату'}
+          </p>
+          <p
+            id="chat-access-note"
+            role="status"
+            className="rounded-xl bg-terracotta-50 px-3 py-2 text-sm text-terracotta-600"
+          >
+            Отправка сообщений недоступна: переписка закрыта или доступ к ней отозван.
+          </p>
+        </>
+      ) : connectionError ? (
         <p
           role="alert"
           className="rounded-xl bg-terracotta-50 px-3 py-2 text-sm text-terracotta-600"
@@ -604,6 +697,10 @@ export function ChatPage() {
           ref={listRef}
           onScroll={handleScroll}
           data-testid="chat-messages"
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions"
+          aria-label="Сообщения чата"
           className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-xl border border-line bg-surface p-3 [scrollbar-color:var(--color-line)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-line [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-1.5"
         >
           {messages.length === 0 ? (
@@ -619,8 +716,14 @@ export function ChatPage() {
 
                 <ul className="flex flex-col gap-2">
                   {group.messages.map((message) => {
-                    const own = message.sender_id === myId
+                    // Without the own profile the sender side is unknown: do
+                    // not claim a bubble is "ours" until it loads.
+                    const own = myId !== null && message.sender_id === myId
                     const awaiting = pending?.id === message.id
+                    const flushing =
+                      awaiting &&
+                      pending !== null &&
+                      isFlushInFlight(pending.chat_id, pending.id)
 
                     return (
                       <li
@@ -630,6 +733,7 @@ export function ChatPage() {
                         <div
                           data-own={own ? 'true' : 'false'}
                           data-pending={awaiting ? 'true' : 'false'}
+                          data-flushing={flushing ? 'true' : 'false'}
                           className={cn(
                             'max-w-[80%] rounded-2xl px-3 py-2 text-sm whitespace-pre-line',
                             own
@@ -646,7 +750,11 @@ export function ChatPage() {
                             )}
                           >
                             {format(new Date(message.created_at), 'HH:mm')}
-                            {awaiting ? ' · Отправляется…' : null}
+                            {awaiting
+                              ? flushing
+                                ? ' · Отправляется…'
+                                : ' · Ждёт связи'
+                              : null}
                           </p>
                         </div>
                       </li>
@@ -678,13 +786,14 @@ export function ChatPage() {
       ) : null}
 
       {sendError ? (
-        <p role="alert" className="text-sm text-terracotta-600">
+        <p id="chat-send-error" role="alert" className="text-sm text-terracotta-600">
           {sendError}
         </p>
       ) : null}
 
       <form
         className="flex items-end gap-2"
+        aria-label="Новое сообщение"
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
@@ -692,9 +801,19 @@ export function ChatPage() {
       >
         <Textarea
           aria-label="Сообщение"
+          aria-invalid={sendError ? true : undefined}
+          aria-describedby={
+            [
+              sendError ? 'chat-send-error' : null,
+              accessLost !== null ? 'chat-access-note' : null,
+            ]
+              .filter((value): value is string => value !== null)
+              .join(' ') || undefined
+          }
           rows={1}
           value={draft}
-          placeholder="Напишите сообщение…"
+          disabled={accessLost !== null}
+          placeholder={accessLost !== null ? 'Отправка недоступна' : 'Напишите сообщение…'}
           className="min-h-11 resize-none"
           onChange={(event) => {
             const value = event.target.value

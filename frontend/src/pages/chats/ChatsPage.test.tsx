@@ -146,8 +146,23 @@ test('does not fetch names or guess the opponent when the own profile is unknown
   renderPage()
 
   expect(await screen.findAllByText('Собеседник')).toHaveLength(3)
+  // A neutral loading placeholder instead of guessing roles.
+  const placeholder = screen.getByText('Загружаем профиль…')
+  expect(placeholder).toHaveAttribute('role', 'status')
+  const list = screen.getByRole('list')
+  expect(list).toHaveAttribute('aria-busy', 'true')
+  expect(list).toHaveAttribute('data-profile-pending', 'true')
   expect(userRequests).toBe(0)
+  expect(screen.queryByText('Чужое имя')).not.toBeInTheDocument()
   expect(screen.queryByText('Пользователь #2')).not.toBeInTheDocument()
+})
+
+test('hides the profile placeholder once the user is loaded', async () => {
+  renderPage()
+
+  expect(await screen.findByText('Иван')).toBeInTheDocument()
+  expect(screen.queryByText('Загружаем профиль…')).not.toBeInTheDocument()
+  expect(screen.getByRole('list')).not.toHaveAttribute('aria-busy')
 })
 
 test('falls back to a user id when the public profile is unavailable', async () => {
