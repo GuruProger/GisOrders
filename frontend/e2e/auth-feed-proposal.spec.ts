@@ -28,7 +28,8 @@ test('executor finds an order in the feed and sends a proposal', async ({
     await loginViaUi(page, EXECUTOR_EMAIL, 'executor')
 
     await page.getByLabel('Поиск заказов').fill(title)
-    const cardTitle = page.getByRole('heading', { level: 3, name: title })
+    // Feed cards follow the page h1, so their titles are h2.
+    const cardTitle = page.getByRole('heading', { level: 2, name: title })
     await expect(cardTitle).toBeVisible()
     await cardTitle.click()
 
