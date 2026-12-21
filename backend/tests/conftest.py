@@ -100,6 +100,57 @@ async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
         yield ac
 
 
+class CommitOrderProbe:
+    """Фиксирует порядок коммитов и отправки ответа клиенту.
+
+    FastAPI выполняет teardown yield-зависимостей (включая коммит в
+    ``session_getter``) уже после отправки ответа. Поэтому проверка «commit
+    где-то был» проходит и без коммита в самом endpoint, хотя клиент,
+    который сразу перезапрашивает данные, получает устаревшее состояние.
+    """
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.client: AsyncClient | None = None
+
+    @property
+    def committed_before_response(self) -> bool:
+        """True, только если commit произошёл раньше отправки тела ответа."""
+        try:
+            commit_at = self.events.index("commit")
+            response_at = self.events.index("response_sent")
+        except ValueError:
+            return False
+        return commit_at < response_at
+
+
+@pytest_asyncio.fixture
+async def commit_order(db, monkeypatch) -> AsyncGenerator[CommitOrderProbe, None]:
+    """Клиент, который различает commit до ответа и commit в teardown."""
+    probe = CommitOrderProbe()
+    real_commit = AsyncSession.commit
+
+    async def spy_commit(self, *args, **kwargs):
+        probe.events.append("commit")
+        return await real_commit(self, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "commit", spy_commit)
+
+    async def tracked_app(scope, receive, send):
+        async def tracked_send(message):
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                probe.events.append("response_sent")
+            await send(message)
+
+        await app(scope, receive, tracked_send)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=tracked_app), base_url="http://test"
+    ) as client:
+        probe.client = client
+        yield probe
+
+
 @pytest.fixture(autouse=True)
 def reset_rate_limiters():
     """Лимиты живут в памяти процесса - сбрасываем их между тестами."""

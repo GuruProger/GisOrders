@@ -599,6 +599,9 @@ async def delete_user(
 		target_label=target_label,
 		request=request,
 	)
+	# Коммитим до ответа: админка сразу перезапрашивает список пользователей
+	# и должна увидеть и удаление, и запись аудита.
+	await session.commit()
 
 
 @router.post(
@@ -631,6 +634,9 @@ async def block_user(
 		},
 		request=request,
 	)
+	# Коммитим до ответа: админка сразу перезапрашивает список пользователей
+	# и должна увидеть новый статус и запись аудита.
+	await session.commit()
 	return user
 
 
@@ -664,6 +670,9 @@ async def unblock_user(
 		},
 		request=request,
 	)
+	# Коммитим до ответа: админка сразу перезапрашивает список пользователей
+	# и должна увидеть новый статус и запись аудита.
+	await session.commit()
 	return user
 
 
@@ -821,6 +830,9 @@ async def update_user_admin(
 		changes=changes or None,
 		request=request,
 	)
+	# Коммитим до ответа: админка сразу перезапрашивает список пользователей
+	# и должна увидеть новые права/статус и запись аудита.
+	await session.commit()
 	return user
 
 
