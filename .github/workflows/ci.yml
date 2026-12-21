@@ -251,6 +251,14 @@ jobs:
         working-directory: frontend
         run: pnpm e2e
 
+      - name: Upload Playwright traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-test-results
+          path: frontend/test-results
+          if-no-files-found: ignore
+
       - name: Stop backend
         if: always()
         run: |
