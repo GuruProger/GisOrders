@@ -22,6 +22,18 @@ real-time обновлениями.
 - **Автопоиск и Web Push** — настройка точки и радиуса для исполнителя,
   браузерные уведомления о новых заказах рядом, событиях заказа и чата.
 
+## Как это выглядит
+
+<p>
+  <a href="docs/images/feed-mobile.webp"><img src="docs/images/feed-mobile.webp" alt="Лента исполнителя: автопоиск включён, заказы рядом" width="280"></a>
+  <a href="docs/images/map-auto-search.webp"><img src="docs/images/map-auto-search.webp" alt="Карта заказов с включённым автопоиском" width="280"></a>
+</p>
+<p>
+  <a href="docs/images/admin-dashboard.webp"><img src="docs/images/admin-dashboard.webp" alt="Админ-панель: статистика и динамика заказов" width="720"></a>
+</p>
+
+Лента и карта — мобильный вид исполнителя; дашборд — админ-панель.
+
 ## Быстрый старт
 
 ### Требования
