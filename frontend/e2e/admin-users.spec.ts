@@ -70,23 +70,31 @@ test('admin moderates a user from the admin panel', async ({ page, request }) =>
     await expect(row).toBeVisible()
 
     await row.getByRole('button', { name: 'Заблокировать' }).click()
-    await expect(page.getByRole('status')).toContainText('Пользователь заблокирован')
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Пользователь заблокирован' }),
+    ).toBeVisible()
     await expect(row.getByText('Заблокирован', { exact: true })).toBeVisible()
 
     await row.getByRole('button', { name: 'Разблокировать' }).click()
-    await expect(page.getByRole('status')).toContainText('Пользователь разблокирован')
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Пользователь разблокирован' }),
+    ).toBeVisible()
     await expect(row.getByText('Активен', { exact: true })).toBeVisible()
 
     await row.getByRole('button', { name: 'Выдать права админа' }).click()
-    await expect(page.getByRole('status')).toContainText(
-      'Пользователю выданы права администратора',
-    )
+    await expect(
+      page.getByRole('status').filter({
+        hasText: 'Пользователю выданы права администратора',
+      }),
+    ).toBeVisible()
     await expect(row.getByText('Админ', { exact: true })).toBeVisible()
 
     await row.getByRole('button', { name: 'Снять права админа' }).click()
-    await expect(page.getByRole('status')).toContainText(
-      'Пользователю сняты права администратора',
-    )
+    await expect(
+      page.getByRole('status').filter({
+        hasText: 'Пользователю сняты права администратора',
+      }),
+    ).toBeVisible()
     await expect(row.getByText('Пользователь', { exact: true })).toBeVisible()
 
     await row.getByRole('button', { name: 'Удалить', exact: true }).click()
@@ -97,7 +105,9 @@ test('admin moderates a user from the admin panel', async ({ page, request }) =>
     ).toBeVisible()
     await dialog.getByRole('button', { name: 'Удалить', exact: true }).click()
 
-    await expect(page.getByRole('status')).toContainText('Пользователь удалён')
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Пользователь удалён' }),
+    ).toBeVisible()
     await expect(page.getByRole('row').filter({ hasText: target.email })).toHaveCount(0)
   } finally {
     await deleteUserAsAdmin(request, target.id).catch(() => undefined)

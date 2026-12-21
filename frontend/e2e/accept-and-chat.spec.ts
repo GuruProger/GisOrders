@@ -62,7 +62,9 @@ test('customer accepts a proposal and both sides chat', async ({
     // the chats list.
     const chatId = await findChatId(request, customer.access_token, order.id)
     await expect(customerPage).toHaveURL(new RegExp(`/chats/${chatId}$`))
-    await expect(customerPage.getByLabel('Сообщение')).toBeVisible()
+    await expect(
+      customerPage.getByRole('textbox', { name: 'Сообщение', exact: true }),
+    ).toBeVisible()
 
     executorContext = await browser.newContext(projectContextOptions(testInfo))
     await seedStorage(executorContext, {
@@ -79,7 +81,9 @@ test('customer accepts a proposal and both sides chat', async ({
     await expect(executorPage.getByTestId('ws-connected')).toBeAttached()
 
     const message = `E2E сообщение ${Date.now()}`
-    await customerPage.getByLabel('Сообщение').fill(message)
+    await customerPage
+      .getByRole('textbox', { name: 'Сообщение', exact: true })
+      .fill(message)
     await customerPage.getByRole('button', { name: 'Отправить' }).click()
 
     // While the optimistic bubble is replaced by the saved message the same
