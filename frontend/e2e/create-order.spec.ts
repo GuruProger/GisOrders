@@ -54,8 +54,17 @@ test('customer creates an order through the form', async ({
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
   await expect(page.getByText('Открыт', { exact: true })).toBeVisible()
 
+  // The success toast sits above the mobile bottom nav and overlaps the action
+  // row until it hides, so dismiss it before cleaning up.
+  await page.getByRole('button', { name: 'Закрыть уведомление' }).click()
+
   // Clean up through the owner UI so the feed stays free of E2E fixtures.
-  await page.getByRole('button', { name: 'Удалить', exact: true }).click()
+  // On touch viewports the fixed bottom nav can still cover the row while it
+  // is inside the layout viewport, so center it before clicking.
+  const deleteButton = page.getByRole('button', { name: 'Удалить', exact: true })
+  await expect(deleteButton).toBeVisible()
+  await deleteButton.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+  await deleteButton.click()
   await page
     .getByRole('dialog')
     .getByRole('button', { name: 'Удалить', exact: true })
