@@ -10,7 +10,6 @@ import {
 } from '@/api/orders'
 import { qk } from '@/api/queryKeys'
 import type { OrderStatus } from '@/api/types'
-import { useSession } from '@/features/auth/session'
 import { useToast } from '@/app/providers'
 import { formatShortDate } from '@/shared/lib/format'
 import { Badge } from '@/shared/ui/Badge'
@@ -21,8 +20,10 @@ import { EmptyState } from '@/shared/ui/EmptyState'
 import { Field } from '@/shared/ui/Field'
 import { Input } from '@/shared/ui/Input'
 import Table, { TableHeader, TableRow, TableCell } from '@/shared/ui/Table'
+import { AdminListError, AdminPageHeading, AdminPageState, useAdminAccess } from './admin-access'
 
 const PAGE_SIZE = 20
+const PAGE_TITLE = 'Заказы админ-панели'
 
 const STATUS_OPTIONS: Array<{ value: OrderStatus | ''; label: string }> = [
   { value: '', label: 'Все' },
@@ -39,8 +40,7 @@ interface ConfirmState {
 }
 
 export function AdminOrdersPage() {
-  const user = useSession((state) => state.user)
-  const status = useSession((state) => state.status)
+  const access = useAdminAccess()
   const toast = useToast()
 
   const [filters, setFilters] = useState<AdminOrderFilters>({
@@ -51,7 +51,7 @@ export function AdminOrdersPage() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [closeReason, setCloseReason] = useState('')
 
-  const isAdmin = user?.is_admin === true
+  const isAdmin = access === 'granted'
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: qk.orders.admin(filters),
@@ -99,38 +99,40 @@ export function AdminOrdersPage() {
     [refetch, toast],
   )
 
-  if (status === 'loading') {
-    return <Card>Загрузка сессии…</Card>
+  if (access === 'loading') {
+    return <AdminPageState title={PAGE_TITLE} message="Загрузка сессии…" />
   }
 
-  if (!user?.is_admin) {
+  if (access === 'profile-unavailable') {
     return (
-      <Card>
-        <h2 className="mb-4 text-xl font-semibold text-forest-900">
-          Заказы админ-панели
-        </h2>
-        <p className="text-muted-strong">
-          Доступ запрещён: страница доступна только администраторам.
-        </p>
-      </Card>
+      <AdminPageState
+        title={PAGE_TITLE}
+        message="Не удалось загрузить профиль. Проверьте соединение и попробуйте снова."
+        retry
+      />
+    )
+  }
+
+  if (access === 'forbidden') {
+    return (
+      <AdminPageState
+        title={PAGE_TITLE}
+        message="Доступ запрещён: страница доступна только администраторам."
+      />
     )
   }
 
   if (isLoading) {
-    return <Card>Загрузка заказов…</Card>
+    return <AdminPageState title={PAGE_TITLE} message="Загрузка заказов…" />
   }
 
   if (error) {
     return (
-      <Card className="p-4">
-        <h2 className="mb-2 text-xl font-semibold text-forest-900">
-          Заказы админ-панели
-        </h2>
-        <p className="text-muted-strong">Не удалось загрузить заказы.</p>
-        <Button className="mt-3" variant="secondary" onClick={() => void refetch()}>
-          Повторить
-        </Button>
-      </Card>
+      <AdminListError
+        title={PAGE_TITLE}
+        message="Не удалось загрузить заказы."
+        onRetry={() => void refetch()}
+      />
     )
   }
 
@@ -142,9 +144,7 @@ export function AdminOrdersPage() {
   return (
     <Card>
       <div className="flex flex-col gap-4">
-        <h2 className="text-xl font-semibold text-forest-900">
-          Заказы админ-панели
-        </h2>
+        <AdminPageHeading>{PAGE_TITLE}</AdminPageHeading>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <Field label="Статус" htmlFor="admin-order-status">

@@ -20,12 +20,14 @@ import {
 import { qk } from '@/api/queryKeys'
 import { useSession } from '@/features/auth/session'
 import { useToast } from '@/app/providers'
+import { AdminListError, AdminPageHeading, AdminPageState, useAdminAccess } from './admin-access'
 
 const PAGE_SIZE = 20
+const PAGE_TITLE = 'Пользователи админ-панели'
 
 export function AdminUsersPage() {
-  const user = useSession((state) => state.user)
-  const status = useSession((state) => state.status)
+  const access = useAdminAccess()
+  const currentUserId = useSession((state) => state.user?.id ?? null)
   const toast = useToast()
 
   const [filters, setFilters] = useState<UserListFilters>({ page: 1, per_page: PAGE_SIZE })
@@ -37,7 +39,7 @@ export function AdminUsersPage() {
     description: string
   } | null>(null)
 
-  const isAdmin = status === 'authenticated' && (user?.is_admin ?? false)
+  const isAdmin = access === 'granted'
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: qk.users.list(filters),
@@ -102,38 +104,40 @@ export function AdminUsersPage() {
     }
   }, [refetch, toast])
 
-  if (status === 'loading') {
-    return <Card>Загрузка сессии…</Card>
+  if (access === 'loading') {
+    return <AdminPageState title={PAGE_TITLE} message="Загрузка сессии…" />
   }
 
-  if (!user?.is_admin) {
+  if (access === 'profile-unavailable') {
     return (
-      <Card>
-        <h2 className="text-xl font-semibold text-forest-900 mb-4">
-          Пользователи админ-панели
-        </h2>
-        <p className="text-muted-strong">
-          Доступ запрещён: страница доступна только администраторам.
-        </p>
-      </Card>
+      <AdminPageState
+        title={PAGE_TITLE}
+        message="Не удалось загрузить профиль. Проверьте соединение и попробуйте снова."
+        retry
+      />
+    )
+  }
+
+  if (access === 'forbidden') {
+    return (
+      <AdminPageState
+        title={PAGE_TITLE}
+        message="Доступ запрещён: страница доступна только администраторам."
+      />
     )
   }
 
   if (isLoading) {
-    return <Card>Загрузка пользователей…</Card>
+    return <AdminPageState title={PAGE_TITLE} message="Загрузка пользователей…" />
   }
 
   if (error) {
     return (
-      <Card className="p-4">
-        <h2 className="mb-2 text-xl font-semibold text-forest-900">
-          Пользователи админ-панели
-        </h2>
-        <p className="text-muted-strong">Не удалось загрузить пользователей.</p>
-        <Button className="mt-3" variant="secondary" onClick={() => void refetch()}>
-          Повторить
-        </Button>
-      </Card>
+      <AdminListError
+        title={PAGE_TITLE}
+        message="Не удалось загрузить пользователей."
+        onRetry={() => void refetch()}
+      />
     )
   }
 
@@ -143,9 +147,7 @@ export function AdminUsersPage() {
   return (
     <Card>
       <div className="flex flex-col gap-4">
-        <h2 className="text-xl font-semibold text-forest-900">
-          Пользователи админ-панели
-        </h2>
+        <AdminPageHeading>{PAGE_TITLE}</AdminPageHeading>
 
         <div className="flex flex-col sm:flex-row sm:items-end gap-3">
           <Field label="Поиск" htmlFor="user-search">
@@ -236,7 +238,7 @@ export function AdminUsersPage() {
                       variant="ghost"
                       size="sm"
                       loading={pendingId === u.id}
-                      disabled={u.id === user.id}
+                      disabled={u.id === currentUserId}
                       onClick={() => handleBlock(u.id, u.is_active)}
                     >
                       {u.is_active ? 'Заблокировать' : 'Разблокировать'}
@@ -245,7 +247,7 @@ export function AdminUsersPage() {
                       variant="ghost"
                       size="sm"
                       loading={pendingId === u.id}
-                      disabled={u.id === user.id}
+                      disabled={u.id === currentUserId}
                       onClick={() => handleSetAdmin(u.id, u.is_admin)}
                     >
                       {u.is_admin ? 'Снять права админа' : 'Выдать права админа'}
@@ -254,7 +256,7 @@ export function AdminUsersPage() {
                       variant="danger"
                       size="sm"
                       loading={pendingId === u.id}
-                      disabled={u.id === user.id}
+                      disabled={u.id === currentUserId}
                       onClick={() => {
                         setConfirm({
                           id: u.id,

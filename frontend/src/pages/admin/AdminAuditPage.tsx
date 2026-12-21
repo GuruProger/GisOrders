@@ -12,10 +12,11 @@ import Table, { TableHeader, TableRow, TableCell } from '@/shared/ui/Table'
 import { fetchAuditLog } from '@/api/audit'
 import { qk } from '@/api/queryKeys'
 import type { AdminAuditEntry, AdminAuditFilters } from '@/api/types'
-import { useSession } from '@/features/auth/session'
 import { useToast } from '@/app/providers'
+import { AdminListError, AdminPageHeading, AdminPageState, useAdminAccess } from './admin-access'
 
 const PAGE_SIZE = 20
+const PAGE_TITLE = 'Журнал действий'
 
 const TARGET_LABELS: Record<string, string> = {
   user: 'Пользователь',
@@ -53,8 +54,7 @@ function targetLabel(entry: AdminAuditEntry): string {
 }
 
 export function AdminAuditPage() {
-  const user = useSession((state) => state.user)
-  const status = useSession((state) => state.status)
+  const access = useAdminAccess()
   const toast = useToast()
 
   const [filters, setFilters] = useState<AdminAuditFilters>({
@@ -62,7 +62,7 @@ export function AdminAuditPage() {
     per_page: PAGE_SIZE,
   })
 
-  const isAdmin = status === 'authenticated' && (user?.is_admin ?? false)
+  const isAdmin = access === 'granted'
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: qk.admin.audit(filters),
@@ -76,34 +76,40 @@ export function AdminAuditPage() {
     if (error) toast.show('Ошибка загрузки журнала действий')
   }, [error, toast])
 
-  if (status === 'loading') {
-    return <Card>Загрузка сессии…</Card>
+  if (access === 'loading') {
+    return <AdminPageState title={PAGE_TITLE} message="Загрузка сессии…" />
   }
 
-  if (!user?.is_admin) {
+  if (access === 'profile-unavailable') {
     return (
-      <Card>
-        <h2 className="mb-4 text-xl font-semibold text-forest-900">Журнал действий</h2>
-        <p className="text-muted-strong">
-          Доступ запрещён: страница доступна только администраторам.
-        </p>
-      </Card>
+      <AdminPageState
+        title={PAGE_TITLE}
+        message="Не удалось загрузить профиль. Проверьте соединение и попробуйте снова."
+        retry
+      />
+    )
+  }
+
+  if (access === 'forbidden') {
+    return (
+      <AdminPageState
+        title={PAGE_TITLE}
+        message="Доступ запрещён: страница доступна только администраторам."
+      />
     )
   }
 
   if (isLoading) {
-    return <Card>Загрузка журнала…</Card>
+    return <AdminPageState title={PAGE_TITLE} message="Загрузка журнала…" />
   }
 
   if (error) {
     return (
-      <Card className="p-4">
-        <h2 className="mb-2 text-xl font-semibold text-forest-900">Журнал действий</h2>
-        <p className="text-muted-strong">Не удалось загрузить журнал действий.</p>
-        <Button className="mt-3" variant="secondary" onClick={() => void refetch()}>
-          Повторить
-        </Button>
-      </Card>
+      <AdminListError
+        title={PAGE_TITLE}
+        message="Не удалось загрузить журнал действий."
+        onRetry={() => void refetch()}
+      />
     )
   }
 
@@ -113,7 +119,7 @@ export function AdminAuditPage() {
   return (
     <Card>
       <div className="flex flex-col gap-4">
-        <h2 className="text-xl font-semibold text-forest-900">Журнал действий</h2>
+        <AdminPageHeading>{PAGE_TITLE}</AdminPageHeading>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <Field label="Действие" htmlFor="audit-action">

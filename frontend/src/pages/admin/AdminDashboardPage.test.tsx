@@ -69,8 +69,9 @@ test('admin sees aggregate counters for every section', async () => {
 
   renderPage()
 
-  expect(await screen.findByRole('heading', { name: 'Дашборд' })).toBeInTheDocument()
-  expect(screen.getByRole('heading', { name: 'Пользователи' })).toBeInTheDocument()
+  // The loading state also renders the h1, so wait for the loaded sections.
+  expect(await screen.findByRole('heading', { name: 'Пользователи' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 1, name: 'Дашборд' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Заказы' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Отклики' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Чаты' })).toBeInTheDocument()
@@ -113,8 +114,48 @@ test('non-admin sees the forbidden state and no request is made', () => {
 
   renderPage()
 
+  expect(screen.getByRole('heading', { level: 1, name: 'Дашборд' })).toBeInTheDocument()
   expect(screen.getByText(/Доступ запрещён/)).toBeInTheDocument()
   expect(fetches).toBe(0)
+})
+
+test('a restored session with a null profile shows a retry state, not access denied', () => {
+  let fetches = 0
+  server.use(
+    http.get('/api/v1/admin/stats', () => {
+      fetches += 1
+      return HttpResponse.json(stats)
+    }),
+  )
+  useSession.setState({ user: null, status: 'authenticated' })
+
+  renderPage()
+
+  expect(screen.getByRole('heading', { level: 1, name: 'Дашборд' })).toBeInTheDocument()
+  expect(screen.getByText(/Не удалось загрузить профиль/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument()
+  expect(screen.queryByText(/Доступ запрещён/)).not.toBeInTheDocument()
+  expect(fetches).toBe(0)
+})
+
+test('zero-order days keep a visible baseline bar and the chart shows a peak caption', async () => {
+  server.use(http.get('/api/v1/admin/stats', () => HttpResponse.json(stats)))
+
+  renderPage()
+
+  const list = await screen.findByRole('list', {
+    name: 'Создано заказов по дням за последние 14 дней',
+  })
+  const zeroItem = within(list).getByText('1 дек: 0').closest('li')
+  expect(zeroItem).not.toBeNull()
+  const baseline = zeroItem?.querySelector('[aria-hidden="true"]')
+  expect(baseline).toHaveClass('bg-line')
+  expect(baseline).toHaveStyle({ height: '2px' })
+
+  const peakItem = within(list).getByText('7 дек: 11').closest('li')
+  expect(peakItem?.querySelector('[aria-hidden="true"]')).toHaveClass('bg-leaf-500')
+
+  expect(screen.getByText(/Максимум за день/)).toBeInTheDocument()
 })
 
 test('failed stats request shows a retry that reloads the counters', async () => {
@@ -132,6 +173,7 @@ test('failed stats request shows a retry that reloads the counters', async () =>
   renderPage()
 
   expect(await screen.findByText('Не удалось загрузить статистику.')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 1, name: 'Дашборд' })).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('button', { name: 'Повторить' }))
 

@@ -78,8 +78,37 @@ test('non-admin sees the forbidden state and no request is made', () => {
 
   renderPage()
 
+  expect(screen.getByRole('heading', { level: 1, name: 'Журнал действий' })).toBeInTheDocument()
   expect(screen.getByText(/Доступ запрещён/)).toBeInTheDocument()
   expect(fetches).toBe(0)
+})
+
+test('a restored session with a null profile shows a retry state, not access denied', () => {
+  let fetches = 0
+  server.use(
+    http.get('/api/v1/admin/audit', () => {
+      fetches += 1
+      return HttpResponse.json({ entries: [], total: 0 })
+    }),
+  )
+  useSession.setState({ user: null, status: 'authenticated' })
+
+  renderPage()
+
+  expect(screen.getByRole('heading', { level: 1, name: 'Журнал действий' })).toBeInTheDocument()
+  expect(screen.getByText(/Не удалось загрузить профиль/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument()
+  expect(screen.queryByText(/Доступ запрещён/)).not.toBeInTheDocument()
+  expect(fetches).toBe(0)
+})
+
+test('loading session shows an h1 and a status message instead of access denied', () => {
+  useSession.setState({ user: null, status: 'loading' })
+
+  renderPage()
+
+  expect(screen.getByRole('heading', { level: 1, name: 'Журнал действий' })).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('Загрузка сессии…')
 })
 
 test('renders entries, including a null-actor CLI row', async () => {
@@ -181,7 +210,8 @@ test('a failed list request shows an error card and retry refetches', async () =
   renderPage()
 
   expect(await screen.findByText('Не удалось загрузить журнал действий.')).toBeInTheDocument()
-  expect(screen.getByText('Ошибка загрузки журнала действий')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 1, name: 'Журнал действий' })).toBeInTheDocument()
+  expect(screen.getByRole('alert')).toHaveTextContent('Ошибка загрузки журнала действий')
 
   await userEvent.click(screen.getByRole('button', { name: 'Повторить' }))
 

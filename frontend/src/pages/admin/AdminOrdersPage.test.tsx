@@ -140,8 +140,61 @@ test('non-admin sees the forbidden state and no request is made', () => {
 
   renderPage()
 
+  expect(screen.getByRole('heading', { level: 1, name: 'Заказы админ-панели' })).toBeInTheDocument()
   expect(screen.getByText(/Доступ запрещён/)).toBeInTheDocument()
   expect(fetches).toBe(0)
+})
+
+test('loading session shows an h1 and a status message instead of access denied', () => {
+  useSession.setState({ user: null, status: 'loading' })
+
+  renderPage()
+
+  expect(screen.getByRole('heading', { level: 1, name: 'Заказы админ-панели' })).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('Загрузка сессии…')
+  expect(screen.queryByText(/Доступ запрещён/)).not.toBeInTheDocument()
+})
+
+test('a restored session with a null profile shows a retry state, not access denied', () => {
+  let fetches = 0
+  server.use(
+    http.get('/api/v1/orders/admin', () => {
+      fetches += 1
+      return HttpResponse.json({ orders: [], total: 0 })
+    }),
+  )
+  useSession.setState({ user: null, status: 'authenticated' })
+
+  renderPage()
+
+  expect(screen.getByRole('heading', { level: 1, name: 'Заказы админ-панели' })).toBeInTheDocument()
+  expect(screen.getByText(/Не удалось загрузить профиль/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument()
+  expect(screen.queryByText(/Доступ запрещён/)).not.toBeInTheDocument()
+  expect(fetches).toBe(0)
+})
+
+test('a failed list request keeps the h1 and offers a retry', async () => {
+  let fetches = 0
+  server.use(
+    http.get('/api/v1/orders/admin', () => {
+      fetches += 1
+      if (fetches === 1) {
+        return HttpResponse.json({ detail: 'Ошибка сервера' }, { status: 500 })
+      }
+      return HttpResponse.json({ orders: [openOrder], total: 1 })
+    }),
+  )
+
+  renderPage()
+
+  expect(await screen.findByText('Не удалось загрузить заказы.')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 1, name: 'Заказы админ-панели' })).toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+
+  expect(await screen.findByText('Открытый заказ')).toBeInTheDocument()
+  expect(fetches).toBe(2)
 })
 
 test('status and search filters are sent to the admin orders endpoint', async () => {
