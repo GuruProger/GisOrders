@@ -6,6 +6,7 @@ import { zodResolver } from '@/shared/lib/zodResolver'
 import { Button } from '@/shared/ui/Button'
 import { Field } from '@/shared/ui/Field'
 import { Input } from '@/shared/ui/Input'
+import { PasswordInput } from '@/shared/ui/PasswordInput'
 import { mutationErrorMessage, useLogin } from './api'
 
 // A permissive check: zod v4's built-in email regex rejects short domains
@@ -57,9 +58,8 @@ export function LoginForm({ onSubmit }: LoginFormProps) {
       </Field>
 
       <Field label="Пароль" htmlFor="login-password" error={errors.password?.message}>
-        <Input
+        <PasswordInput
           id="login-password"
-          type="password"
           autoComplete="current-password"
           {...register('password')}
         />

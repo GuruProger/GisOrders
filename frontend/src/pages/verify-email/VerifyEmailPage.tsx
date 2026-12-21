@@ -26,6 +26,7 @@ export function VerifyEmailPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const [token] = useState(() => tokenFromHash(location.hash))
+  const [done, setDone] = useState(false)
 
   useEffect(() => {
     if (!token) return
@@ -33,6 +34,54 @@ export function VerifyEmailPage() {
     // value captured in state above so it can still submit after the scrub.
     navigate(location.pathname, { replace: true })
   }, [location.pathname, navigate, token])
+
+  if (!token) {
+    return (
+      <AuthLayout
+        title="Ссылка недействительна"
+        subtitle="В ссылке подтверждения email нет токена: она повреждена или устарела."
+        footer={
+          <p>
+            <Link
+              className="inline-flex min-h-11 items-center font-medium text-moss-600 underline"
+              to="/login"
+              state={location.state}
+            >
+              Перейти ко входу
+            </Link>
+          </p>
+        }
+      >
+        <p className="text-sm text-muted-strong">
+          Войдите в аккаунт и запросите новое письмо с подтверждением, если email ещё не подтверждён.
+        </p>
+      </AuthLayout>
+    )
+  }
+
+  if (done) {
+    return (
+      <AuthLayout
+        title="Email подтверждён"
+        subtitle="Теперь можно войти в аккаунт."
+        footer={
+          <p>
+            <Link
+              className="inline-flex min-h-11 items-center font-medium text-moss-600 underline"
+              to="/login"
+              state={location.state}
+            >
+              Перейти ко входу
+            </Link>
+          </p>
+        }
+      >
+        <p role="status" className="text-sm text-moss-600">
+          Email успешно подтверждён.
+        </p>
+      </AuthLayout>
+    )
+  }
 
   return (
     <AuthLayout
@@ -51,7 +100,7 @@ export function VerifyEmailPage() {
         </p>
       }
     >
-      <VerifyEmailForm token={token || undefined} />
+      <VerifyEmailForm token={token} onSuccess={() => setDone(true)} />
     </AuthLayout>
   )
 }

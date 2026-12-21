@@ -18,7 +18,7 @@ afterEach(() => {
 })
 afterAll(() => server.close())
 
-test('submits the token and redirects to login', async () => {
+test('shows a success state with a login link after verifying', async () => {
   server.use(
     http.post('/api/v1/users/verify-email', () => HttpResponse.json(null)),
   )
@@ -37,7 +37,34 @@ test('submits the token and redirects to login', async () => {
 
   await userEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
 
-  await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/login'))
+  expect(await screen.findByRole('status')).toHaveTextContent(/Email успешно подтверждён/)
+  expect(screen.getByRole('link', { name: 'Войти' })).toHaveAttribute('href', '/login')
+  expect(screen.queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument()
+})
+
+test('shows an invalid-link state without a form when the token is missing', async () => {
+  let requests = 0
+  server.use(
+    http.post('/api/v1/users/verify-email', () => {
+      requests += 1
+      return HttpResponse.json(null)
+    }),
+  )
+
+  render(
+    <TestProviders initialEntries={['/verify-email']}>
+      <Routes>
+        <Route path="/verify-email" element={<VerifyEmailForm />} />
+      </Routes>
+    </TestProviders>,
+  )
+
+  expect(
+    await screen.findByText(/Ссылка подтверждения email недействительна/),
+  ).toBeInTheDocument()
+  expect(screen.queryByLabelText('Токен подтверждения')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument()
+  expect(requests).toBe(0)
 })
 
 test('sends the token to the API', async () => {

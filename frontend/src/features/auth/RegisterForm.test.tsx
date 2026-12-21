@@ -46,6 +46,26 @@ test('marks password requirements as they are met', async () => {
   expect(requirement('Цифра')).toHaveAttribute('data-met', 'true')
 })
 
+test('toggles password visibility without submitting the form', async () => {
+  render(<RegisterForm onSubmit={vi.fn()} />, { wrapper: TestProviders })
+
+  const input = screen.getByLabelText('Пароль')
+  const toggle = screen.getByRole('button', { name: 'Показать пароль' })
+  expect(input).toHaveAttribute('type', 'password')
+  expect(toggle).toHaveAttribute('type', 'button')
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  expect(input).toHaveAttribute('aria-describedby', expect.stringContaining('register-password-requirements'))
+
+  await userEvent.type(input, 'Password123')
+  await userEvent.click(toggle)
+
+  expect(input).toHaveAttribute('type', 'text')
+  expect(input).toHaveValue('Password123')
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Скрыть пароль' })).toBe(toggle)
+  expect(screen.queryByText('Введите email')).not.toBeInTheDocument()
+})
+
 test('registers, logs in automatically and returns the user', async () => {
   let registerBody: unknown = null
   server.use(

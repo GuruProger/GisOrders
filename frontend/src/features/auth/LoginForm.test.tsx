@@ -46,6 +46,25 @@ test('submits credentials and returns user', async () => {
   await vi.waitFor(() => expect(onSuccess).toHaveBeenCalled())
 })
 
+test('toggles password visibility without submitting the form', async () => {
+  render(<LoginForm onSubmit={vi.fn()} />, { wrapper: TestProviders })
+
+  const input = screen.getByLabelText('Пароль')
+  const toggle = screen.getByRole('button', { name: 'Показать пароль' })
+  expect(input).toHaveAttribute('type', 'password')
+  expect(toggle).toHaveAttribute('type', 'button')
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+  await userEvent.type(input, 'Secret123')
+  await userEvent.click(toggle)
+
+  expect(input).toHaveAttribute('type', 'text')
+  expect(input).toHaveValue('Secret123')
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Скрыть пароль' })).toBe(toggle)
+  expect(screen.queryByText('Введите email')).not.toBeInTheDocument()
+})
+
 test('shows the server rate-limit message above the submit button', async () => {
   server.use(
     http.post('/api/v1/users/login/json', () =>

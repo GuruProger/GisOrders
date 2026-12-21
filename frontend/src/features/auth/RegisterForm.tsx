@@ -5,6 +5,7 @@ import { zodResolver } from '@/shared/lib/zodResolver'
 import { Button } from '@/shared/ui/Button'
 import { Field } from '@/shared/ui/Field'
 import { Input } from '@/shared/ui/Input'
+import { PasswordInput } from '@/shared/ui/PasswordInput'
 import { mutationErrorMessage, useRegister } from './api'
 
 const PHONE_PATTERN = /^\+7\d{10}$/
@@ -133,9 +134,8 @@ export function RegisterForm({ onSubmit }: RegisterFormProps) {
 
       <div className="flex flex-col gap-1.5">
         <Field label="Пароль" htmlFor="register-password" error={errors.password?.message}>
-          <Input
+          <PasswordInput
             id="register-password"
-            type="password"
             autoComplete="new-password"
             aria-describedby="register-password-requirements"
             {...register('password')}

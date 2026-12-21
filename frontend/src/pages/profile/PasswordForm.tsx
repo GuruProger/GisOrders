@@ -7,7 +7,7 @@ import { changePassword } from '@/features/auth/profile-api'
 import { useSession } from '@/features/auth/session'
 import { Button } from '@/shared/ui/Button'
 import { Field } from '@/shared/ui/Field'
-import { Input } from '@/shared/ui/Input'
+import { PasswordInput } from '@/shared/ui/PasswordInput'
 
 interface PasswordRule {
   label: string
@@ -50,12 +50,24 @@ function passwordErrorMessage(error: unknown): string | null {
   return 'Не удалось изменить пароль'
 }
 
+/**
+ * Client-side confirmation check. A typo in the new password would otherwise
+ * log the user out and lock them out of the account (audit P1.5).
+ */
+function confirmationError(newPassword: string, confirmPassword: string): string | null {
+  if (!confirmPassword) return 'Введите пароль ещё раз'
+  if (confirmPassword !== newPassword) return 'Пароли не совпадают'
+  return null
+}
+
 /** Current/new password form; a successful change signs the user out. */
 export function PasswordForm() {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [currentError, setCurrentError] = useState<string | null>(null)
   const [newErrors, setNewErrors] = useState<string[]>([])
+  const [confirmError, setConfirmError] = useState<string | null>(null)
   const navigate = useNavigate()
   const toast = useToast()
   const clearSession = useSession((state) => state.clear)
@@ -75,14 +87,22 @@ export function PasswordForm() {
     const violations = PASSWORD_RULES.filter((rule) => !rule.isValid(newPassword)).map(
       (rule) => rule.message,
     )
-    setCurrentError(currentPassword ? null : 'Введите текущий пароль')
+    const currentMissing = currentPassword ? null : 'Введите текущий пароль'
+    const confirmation = confirmationError(newPassword, confirmPassword)
+
+    setCurrentError(currentMissing)
     setNewErrors(violations)
-    if (!currentPassword || violations.length > 0) return
+    setConfirmError(confirmation)
+    if (currentMissing || violations.length > 0 || confirmation) return
 
     mutation.mutate({ current_password: currentPassword, new_password: newPassword })
   }
 
   const serverError = passwordErrorMessage(mutation.error)
+  const newPasswordDescribedBy =
+    newErrors.length > 0
+      ? 'profile-password-hints profile-password-errors'
+      : 'profile-password-hints'
 
   return (
     <form className="flex flex-col gap-4" onSubmit={handleSubmit} noValidate>
@@ -91,9 +111,8 @@ export function PasswordForm() {
         htmlFor="profile-current-password"
         error={currentError ?? undefined}
       >
-        <Input
+        <PasswordInput
           id="profile-current-password"
-          type="password"
           autoComplete="current-password"
           value={currentPassword}
           onChange={(event) => {
@@ -106,16 +125,16 @@ export function PasswordForm() {
 
       <div className="flex flex-col gap-1.5">
         <Field label="Новый пароль" htmlFor="profile-new-password">
-          <Input
+          <PasswordInput
             id="profile-new-password"
-            type="password"
             autoComplete="new-password"
             value={newPassword}
             aria-invalid={newErrors.length > 0 ? 'true' : undefined}
-            aria-describedby="profile-password-hints"
+            aria-describedby={newPasswordDescribedBy}
             onChange={(event) => {
               setNewPassword(event.target.value)
               setNewErrors([])
+              setConfirmError(null)
               mutation.reset()
             }}
           />
@@ -130,13 +149,34 @@ export function PasswordForm() {
           ))}
         </ul>
         {newErrors.length > 0 && (
-          <ul role="alert" className="flex flex-col gap-1 text-sm text-terracotta-600">
+          <ul
+            id="profile-password-errors"
+            role="alert"
+            className="flex flex-col gap-1 text-sm text-terracotta-600"
+          >
             {newErrors.map((message) => (
               <li key={message}>{message}</li>
             ))}
           </ul>
         )}
       </div>
+
+      <Field
+        label="Подтвердите новый пароль"
+        htmlFor="profile-confirm-password"
+        error={confirmError ?? undefined}
+      >
+        <PasswordInput
+          id="profile-confirm-password"
+          autoComplete="new-password"
+          value={confirmPassword}
+          onChange={(event) => {
+            setConfirmPassword(event.target.value)
+            setConfirmError(null)
+            mutation.reset()
+          }}
+        />
+      </Field>
 
       {serverError && (
         <p role="alert" className="text-sm text-terracotta-600">

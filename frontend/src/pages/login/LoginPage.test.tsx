@@ -73,6 +73,21 @@ test('returns to the original path including query and hash after login', async 
   expect(await screen.findByTestId('location')).toHaveTextContent('/orders?page=2#top')
 })
 
+test('the brand link leads straight to login instead of the guarded home', async () => {
+  render(
+    <TestProviders initialEntries={['/login']}>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+      </Routes>
+    </TestProviders>,
+  )
+
+  expect(screen.getByRole('link', { name: 'GisOrders — на главную' })).toHaveAttribute(
+    'href',
+    '/login',
+  )
+})
+
 test('passes the return state through the registration link', async () => {
   render(
     <TestProviders

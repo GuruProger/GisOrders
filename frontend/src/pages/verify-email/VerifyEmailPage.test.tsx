@@ -64,25 +64,40 @@ test('reads the token from the hash, scrubs it, and submits after the scrub', as
   await userEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
 
   await vi.waitFor(() => expect(body).toEqual({ token: 'verify-123' }))
-  await vi.waitFor(() =>
-    expect(screen.getByTestId('location')).toHaveTextContent('/login'),
-  )
+  expect(
+    await screen.findByRole('heading', { name: 'Email подтверждён' }),
+  ).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('Email успешно подтверждён.')
+  expect(screen.getByRole('link', { name: 'Перейти ко входу' })).toHaveAttribute('href', '/login')
+  // The success screen stays until the user follows the login link.
+  expect(screen.getByTestId('location')).toHaveTextContent('/verify-email')
+  expect(screen.getByTestId('location')).not.toHaveTextContent('/login')
 })
 
-test('ignores a token supplied in the query string', async () => {
-  let body: unknown = null
+test('shows an invalid-link state and sends no request without a token', async () => {
+  let requests = 0
   server.use(
-    http.post('/api/v1/users/verify-email', async ({ request }) => {
-      body = await request.json()
+    http.post('/api/v1/users/verify-email', () => {
+      requests += 1
       return HttpResponse.json(null)
     }),
   )
 
   renderPage('/verify-email?token=verify-123')
 
-  expect(screen.getByLabelText('Токен подтверждения')).toHaveValue('')
+  expect(
+    screen.getByRole('heading', { name: 'Ссылка недействительна' }),
+  ).toBeInTheDocument()
+  expect(screen.queryByLabelText('Токен подтверждения')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument()
+  expect(requests).toBe(0)
+})
 
-  await userEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
+test('treats an empty hash token as an invalid link', async () => {
+  renderPage('/verify-email#token=')
 
-  await vi.waitFor(() => expect(body).toEqual({ token: '' }))
+  expect(
+    screen.getByRole('heading', { name: 'Ссылка недействительна' }),
+  ).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument()
 })

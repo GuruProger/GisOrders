@@ -20,7 +20,7 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
 
       <div className="relative flex w-full max-w-sm flex-col gap-6">
         <Link
-          to="/"
+          to="/login"
           aria-label="GisOrders — на главную"
           className="flex items-center justify-center gap-2.5 focus-visible:rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
         >

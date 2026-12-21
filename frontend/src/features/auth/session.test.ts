@@ -12,6 +12,8 @@ const user = {
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => {
+  vi.clearAllTimers()
+  vi.useRealTimers()
   server.resetHandlers()
   localStorage.clear()
   vi.resetModules()
@@ -85,6 +87,7 @@ test('falls back to anonymous when refresh is rejected', async () => {
 })
 
 test('keeps the session recoverable when refresh fails transiently', async () => {
+  vi.useFakeTimers()
   server.use(http.post('/api/v1/users/refresh', () => HttpResponse.error()))
 
   const { bootstrap, useSession } = await import('./session')
@@ -92,9 +95,13 @@ test('keeps the session recoverable when refresh fails transiently', async () =>
 
   expect(useSession.getState().status).toBe('authenticated')
   expect(useSession.getState().user).toBeNull()
+
+  // Stop the scheduled background retry so it does not leak into other tests.
+  useSession.getState().clear()
 })
 
 test('keeps tokens when /users/me fails with a server error', async () => {
+  vi.useFakeTimers()
   server.use(
     http.post('/api/v1/users/refresh', () =>
       HttpResponse.json({
@@ -118,6 +125,8 @@ test('keeps tokens when /users/me fails with a server error', async () => {
   expect(useSession.getState().status).toBe('authenticated')
   expect(useSession.getState().user).toBeNull()
   expect(getAccessToken()).toBe('fresh-access')
+
+  useSession.getState().clear()
 })
 
 test('becomes anonymous when the cookie refresh is rejected', async () => {
@@ -161,4 +170,197 @@ test('clears the queued chat messages when the session is cleared or expired', a
   pending.setPendingMessage(1, queued)
   expireSession()
   expect(pending.getPendingMessage(1)).toBeNull()
+})
+
+test('retries restoring the profile after a transient failure and fills the user', async () => {
+  vi.useFakeTimers()
+  let meCalls = 0
+  server.use(
+    http.post('/api/v1/users/refresh', () =>
+      HttpResponse.json({ access_token: 'fresh', token_type: 'bearer', user }),
+    ),
+    http.get('/api/v1/users/me', () => {
+      meCalls += 1
+      return meCalls === 1 ? HttpResponse.error() : HttpResponse.json(user)
+    }),
+  )
+
+  const { bootstrap, useSession } = await import('./session')
+  await bootstrap()
+
+  expect(useSession.getState().status).toBe('authenticated')
+  expect(useSession.getState().user).toBeNull()
+  expect(meCalls).toBe(1)
+
+  await vi.advanceTimersByTimeAsync(1_000)
+
+  expect(meCalls).toBe(2)
+  expect(useSession.getState().status).toBe('authenticated')
+  expect(useSession.getState().user).toEqual(user)
+
+  // The restored profile stops the retry loop: no further requests follow.
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(meCalls).toBe(2)
+})
+
+test('retries immediately on the online event without duplicating the request', async () => {
+  vi.useFakeTimers()
+  let meCalls = 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  server.use(
+    http.post('/api/v1/users/refresh', () =>
+      HttpResponse.json({ access_token: 'fresh', token_type: 'bearer', user }),
+    ),
+    http.get('/api/v1/users/me', async () => {
+      meCalls += 1
+      if (meCalls === 1) return HttpResponse.error()
+      await gate
+      return HttpResponse.json(user)
+    }),
+  )
+
+  const { bootstrap, useSession } = await import('./session')
+  await bootstrap()
+  expect(useSession.getState().user).toBeNull()
+
+  // Two online events while the restore is in flight stay single-flight.
+  window.dispatchEvent(new Event('online'))
+  window.dispatchEvent(new Event('online'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(meCalls).toBe(2)
+
+  release()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(useSession.getState().user).toEqual(user)
+  expect(meCalls).toBe(2)
+})
+
+test('stops retrying when the session is cleared', async () => {
+  vi.useFakeTimers()
+  let meCalls = 0
+  server.use(
+    http.post('/api/v1/users/refresh', () =>
+      HttpResponse.json({ access_token: 'fresh', token_type: 'bearer', user }),
+    ),
+    http.get('/api/v1/users/me', () => {
+      meCalls += 1
+      return HttpResponse.error()
+    }),
+  )
+
+  const { bootstrap, useSession } = await import('./session')
+  await bootstrap()
+  expect(meCalls).toBe(1)
+
+  useSession.getState().clear()
+  await vi.advanceTimersByTimeAsync(60_000)
+
+  expect(meCalls).toBe(1)
+  expect(useSession.getState().status).toBe('anonymous')
+  expect(useSession.getState().user).toBeNull()
+})
+
+test('ignores a stale profile response after a new login', async () => {
+  vi.useFakeTimers()
+  const otherUser = { ...user, id: 2, email: 'b@c.d', username: 'boris' }
+  let meCalls = 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  server.use(
+    http.post('/api/v1/users/refresh', () =>
+      HttpResponse.json({ access_token: 'fresh', token_type: 'bearer', user }),
+    ),
+    http.get('/api/v1/users/me', async () => {
+      meCalls += 1
+      if (meCalls === 1) return HttpResponse.error()
+      await gate
+      return HttpResponse.json(user)
+    }),
+  )
+
+  const { bootstrap, useSession } = await import('./session')
+  await bootstrap()
+
+  // The retry starts, then the user signs in as someone else before it settles.
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(meCalls).toBe(2)
+  useSession.getState().setSession({ access_token: 'next', token_type: 'bearer', user: otherUser })
+
+  release()
+  await vi.advanceTimersByTimeAsync(0)
+
+  expect(useSession.getState().user).toEqual(otherUser)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(meCalls).toBe(2)
+})
+
+test('stops retrying and signs out on an authentication error', async () => {
+  vi.useFakeTimers()
+  let refreshCalls = 0
+  let meCalls = 0
+  server.use(
+    http.post('/api/v1/users/refresh', () => {
+      refreshCalls += 1
+      if (refreshCalls === 1) {
+        return HttpResponse.json({ access_token: 'fresh', token_type: 'bearer', user })
+      }
+      return HttpResponse.json(
+        { detail: 'Токен недействителен', error_code: 'refresh_token_invalid' },
+        { status: 401 },
+      )
+    }),
+    http.get('/api/v1/users/me', () => {
+      meCalls += 1
+      if (meCalls === 1) return HttpResponse.error()
+      return HttpResponse.json({ detail: 'Не авторизован' }, { status: 401 })
+    }),
+  )
+
+  const { bootstrap, useSession } = await import('./session')
+  await bootstrap()
+  expect(useSession.getState().status).toBe('authenticated')
+
+  await vi.advanceTimersByTimeAsync(1_000)
+
+  expect(meCalls).toBe(2)
+  expect(useSession.getState().status).toBe('anonymous')
+  expect(useSession.getState().user).toBeNull()
+
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(meCalls).toBe(2)
+})
+
+test('does not loop after the retry budget is exhausted', async () => {
+  vi.useFakeTimers()
+  let meCalls = 0
+  server.use(
+    http.post('/api/v1/users/refresh', () =>
+      HttpResponse.json({ access_token: 'fresh', token_type: 'bearer', user }),
+    ),
+    http.get('/api/v1/users/me', () => {
+      meCalls += 1
+      return HttpResponse.error()
+    }),
+  )
+
+  const { bootstrap, useSession } = await import('./session')
+  await bootstrap()
+
+  // 1s, 3s, 10s backoff: three retries after the initial failure, then stop.
+  await vi.advanceTimersByTimeAsync(1_000)
+  await vi.advanceTimersByTimeAsync(3_000)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(meCalls).toBe(4)
+
+  await vi.advanceTimersByTimeAsync(120_000)
+  window.dispatchEvent(new Event('online'))
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(meCalls).toBe(4)
+  expect(useSession.getState().status).toBe('authenticated')
+  expect(useSession.getState().user).toBeNull()
 })

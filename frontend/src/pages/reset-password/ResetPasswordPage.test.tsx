@@ -68,29 +68,41 @@ test('reads the token from the hash, scrubs it, and submits after the scrub', as
   await vi.waitFor(() =>
     expect(body).toEqual({ token: 'reset-123', new_password: 'Password123' }),
   )
-  await vi.waitFor(() =>
-    expect(screen.getByTestId('location')).toHaveTextContent('/login'),
-  )
+  expect(
+    await screen.findByRole('heading', { name: 'Пароль изменён' }),
+  ).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('Пароль успешно изменён.')
+  expect(screen.getByRole('link', { name: 'Перейти ко входу' })).toHaveAttribute('href', '/login')
+  // The success screen stays until the user follows the login link.
+  expect(screen.getByTestId('location')).toHaveTextContent('/reset-password')
+  expect(screen.getByTestId('location')).not.toHaveTextContent('/login')
 })
 
-test('ignores a token supplied in the query string', async () => {
-  let body: unknown = null
+test('shows an invalid-link state and sends no request without a token', async () => {
+  let requests = 0
   server.use(
-    http.post('/api/v1/users/reset-password', async ({ request }) => {
-      body = await request.json()
+    http.post('/api/v1/users/reset-password', () => {
+      requests += 1
       return HttpResponse.json(null)
     }),
   )
 
   renderPage('/reset-password?token=reset-123')
 
+  expect(
+    screen.getByRole('heading', { name: 'Ссылка недействительна' }),
+  ).toBeInTheDocument()
   expect(screen.queryByDisplayValue('reset-123')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('Пароль')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Сбросить пароль' })).not.toBeInTheDocument()
+  expect(requests).toBe(0)
+})
 
-  await userEvent.type(screen.getByLabelText('Пароль'), 'Password123')
-  await userEvent.type(screen.getByLabelText('Подтвердите пароль'), 'Password123')
-  await userEvent.click(screen.getByRole('button', { name: 'Сбросить пароль' }))
+test('treats an empty hash token as an invalid link', async () => {
+  renderPage('/reset-password#token=')
 
-  await vi.waitFor(() =>
-    expect(body).toEqual({ token: '', new_password: 'Password123' }),
-  )
+  expect(
+    screen.getByRole('heading', { name: 'Ссылка недействительна' }),
+  ).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Сбросить пароль' })).not.toBeInTheDocument()
 })

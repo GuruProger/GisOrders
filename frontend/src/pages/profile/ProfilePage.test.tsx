@@ -190,6 +190,7 @@ test('password form rejects «password» with the backend rule texts', async () 
 
   await userEvent.type(screen.getByLabelText('Текущий пароль'), 'password')
   await userEvent.type(screen.getByLabelText('Новый пароль'), 'password')
+  await userEvent.type(screen.getByLabelText('Подтвердите новый пароль'), 'password')
   await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
 
   expect(
@@ -215,6 +216,7 @@ test('password form rejects a new password shorter than eight characters', async
 
   await userEvent.type(screen.getByLabelText('Текущий пароль'), 'OldPass1')
   await userEvent.type(screen.getByLabelText('Новый пароль'), 'Ab1')
+  await userEvent.type(screen.getByLabelText('Подтвердите новый пароль'), 'Ab1')
   await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
 
   expect(
@@ -247,6 +249,7 @@ test('a wrong current password stays inline and keeps the session', async () => 
 
   await userEvent.type(screen.getByLabelText('Текущий пароль'), 'wrong-password')
   await userEvent.type(screen.getByLabelText('Новый пароль'), 'Another123')
+  await userEvent.type(screen.getByLabelText('Подтвердите новый пароль'), 'Another123')
   await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
 
   expect(await screen.findByText('Текущий пароль неверен')).toBeInTheDocument()
@@ -263,6 +266,7 @@ test('shows a Russian fallback when the password change fails without an api err
 
   await userEvent.type(screen.getByLabelText('Текущий пароль'), 'OldPass1')
   await userEvent.type(screen.getByLabelText('Новый пароль'), 'NewPass123')
+  await userEvent.type(screen.getByLabelText('Подтвердите новый пароль'), 'NewPass123')
   await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
 
   const alert = await screen.findByRole('alert')
@@ -281,6 +285,7 @@ test('shows the api detail when the password change is rejected', async () => {
 
   await userEvent.type(screen.getByLabelText('Текущий пароль'), 'OldPass1')
   await userEvent.type(screen.getByLabelText('Новый пароль'), 'NewPass123')
+  await userEvent.type(screen.getByLabelText('Подтвердите новый пароль'), 'NewPass123')
   await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
 
   expect(await screen.findByText('Сервер недоступен')).toBeInTheDocument()
@@ -295,12 +300,105 @@ test('a successful password change clears the session and redirects', async () =
 
   await userEvent.type(screen.getByLabelText('Текущий пароль'), 'OldPass1')
   await userEvent.type(screen.getByLabelText('Новый пароль'), 'NewPass123')
+  await userEvent.type(screen.getByLabelText('Подтвердите новый пароль'), 'NewPass123')
   await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
 
   expect(await screen.findByText('Страница входа')).toBeInTheDocument()
   expect(screen.getByText('Пароль изменён. Войдите заново')).toBeInTheDocument()
   expect(useSession.getState().user).toBeNull()
   expect(useSession.getState().status).toBe('anonymous')
+})
+
+test('password form requires the new password confirmation and links the error', async () => {
+  let requests = 0
+  server.use(
+    http.post('/api/v1/users/me/password', () => {
+      requests += 1
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+
+  renderProfile()
+
+  await userEvent.type(screen.getByLabelText('Текущий пароль'), 'OldPass1')
+  await userEvent.type(screen.getByLabelText('Новый пароль'), 'NewPass123')
+  await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
+
+  expect(await screen.findByText('Введите пароль ещё раз')).toBeInTheDocument()
+  const confirm = screen.getByLabelText('Подтвердите новый пароль')
+  expect(confirm).toHaveAttribute('aria-invalid', 'true')
+  expect(confirm).toHaveAttribute(
+    'aria-describedby',
+    expect.stringContaining('profile-confirm-password-error'),
+  )
+  expect(requests).toBe(0)
+})
+
+test('password form blocks a mismatched confirmation without a request', async () => {
+  let requests = 0
+  server.use(
+    http.post('/api/v1/users/me/password', () => {
+      requests += 1
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+
+  renderProfile()
+
+  await userEvent.type(screen.getByLabelText('Текущий пароль'), 'OldPass1')
+  await userEvent.type(screen.getByLabelText('Новый пароль'), 'NewPass123')
+  await userEvent.type(screen.getByLabelText('Подтвердите новый пароль'), 'NewPass124')
+  await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
+
+  expect(await screen.findByText('Пароли не совпадают')).toBeInTheDocument()
+  const confirm = screen.getByLabelText('Подтвердите новый пароль')
+  expect(confirm).toHaveAttribute('aria-invalid', 'true')
+  expect(confirm).toHaveAttribute(
+    'aria-describedby',
+    expect.stringContaining('profile-confirm-password-error'),
+  )
+  expect(requests).toBe(0)
+})
+
+test('password form sends the change when the confirmation matches', async () => {
+  let payload: Record<string, unknown> | undefined
+  server.use(
+    http.post('/api/v1/users/me/password', async ({ request }) => {
+      payload = (await request.json()) as Record<string, unknown>
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+
+  renderProfile()
+
+  await userEvent.type(screen.getByLabelText('Текущий пароль'), 'OldPass1')
+  await userEvent.type(screen.getByLabelText('Новый пароль'), 'NewPass123')
+  await userEvent.type(screen.getByLabelText('Подтвердите новый пароль'), 'NewPass123')
+  await userEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
+
+  await waitFor(() =>
+    expect(payload).toEqual({
+      current_password: 'OldPass1',
+      new_password: 'NewPass123',
+    }),
+  )
+})
+
+test('password form shows and hides every password field without submitting', async () => {
+  renderProfile()
+
+  const toggles = screen.getAllByRole('button', { name: 'Показать пароль' })
+  expect(toggles).toHaveLength(3)
+  expect(toggles[0]).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getByLabelText('Новый пароль')).toHaveAttribute('type', 'password')
+
+  await userEvent.click(toggles[1]!)
+
+  expect(screen.getByLabelText('Новый пароль')).toHaveAttribute('type', 'text')
+  expect(toggles[1]).toHaveAttribute('aria-pressed', 'true')
+  expect(toggles[1]).toHaveAccessibleName('Скрыть пароль')
+  expect(screen.getByLabelText('Текущий пароль')).toHaveAttribute('type', 'password')
+  expect(screen.queryByText('Введите текущий пароль')).not.toBeInTheDocument()
 })
 
 test('delete account requires the confirmation word and a password', async () => {
