@@ -7,6 +7,7 @@ export const STORAGE_KEYS = {
   mode: 'gisorders.mode',
   point: 'gisorders.point',
   draft: 'gisorders.draft',
+  editDrafts: 'gisorders.edit-drafts',
 } as const
 
 /** Legacy key that used to hold the refresh token before the cookie migration. */

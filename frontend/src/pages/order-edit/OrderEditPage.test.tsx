@@ -8,7 +8,7 @@ import { STORAGE_KEYS } from '@/shared/lib/storage'
 import { mapApi, resetMapApi } from '@/test/mapMocks'
 import { server } from '@/test/msw'
 import { TestProviders } from '@/test/providers'
-import { clearDraft } from './draft'
+import { clearAllDrafts } from './draft'
 import { OrderEditPage } from './OrderEditPage'
 
 vi.mock('react-leaflet', () => import('@/test/mapMocks'))
@@ -16,7 +16,7 @@ vi.mock('@/widgets/map/MarkerClusterGroup', () => import('@/test/mapMocks'))
 
 // A pending debounced write would otherwise land in the next test's storage.
 afterEach(() => {
-  clearDraft()
+  clearAllDrafts()
 })
 
 const user: User = {
@@ -583,4 +583,236 @@ test('admin can edit an order that is not open', async () => {
 
   expect(await screen.findByLabelText('Название')).not.toBeDisabled()
   expect(screen.queryByText(/Редактирование недоступно/)).not.toBeInTheDocument()
+})
+
+test('locks an open order owned by another user', async () => {
+  let patched = 0
+  server.use(
+    http.get('/api/v1/orders/1', () =>
+      HttpResponse.json({ ...order, customer_id: 999 }),
+    ),
+    http.patch('/api/v1/orders/1', () => {
+      patched += 1
+      return HttpResponse.json(order)
+    }),
+  )
+
+  renderEdit(1)
+
+  const title = await screen.findByLabelText('Название')
+  expect(title).toBeDisabled()
+  expect(screen.getByLabelText('Описание')).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+  expect(screen.getByText(/другого пользователя/)).toBeInTheDocument()
+
+  fireEvent.submit(document.querySelector('form') as HTMLFormElement)
+  await waitFor(() => expect(patched).toBe(0))
+})
+
+test('admin can edit an order owned by another user', async () => {
+  useSession.setState({ user: { ...user, is_admin: true }, status: 'authenticated' })
+  server.use(
+    http.get('/api/v1/orders/1', () =>
+      HttpResponse.json({ ...order, customer_id: 999, status: 'assigned', photos: [] }),
+    ),
+  )
+
+  renderEdit(1)
+
+  const title = await screen.findByLabelText('Название')
+  expect(title).not.toBeDisabled()
+  expect(screen.queryByText(/только владелец/)).not.toBeInTheDocument()
+})
+
+test('shows a neutral retry state instead of a form when the profile is unavailable', async () => {
+  useSession.setState({ user: null, status: 'authenticated' })
+  server.use(
+    http.get('/api/v1/orders/1', () => HttpResponse.json({ ...order, customer_id: 2 })),
+    http.get('/api/v1/users/me', () => HttpResponse.json({ ...user, id: 2 })),
+  )
+
+  renderEdit(1)
+
+  expect(await screen.findByText('Не удалось подтвердить доступ')).toBeInTheDocument()
+  expect(screen.queryByLabelText('Название')).not.toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+
+  expect(await screen.findByLabelText('Название')).toHaveValue(order.title)
+})
+
+test('persists and restores an edit draft per order without touching the create draft', async () => {
+  server.use(
+    http.get('/api/v1/orders/1', () => HttpResponse.json(order)),
+    http.get('/api/v1/orders/2', () =>
+      HttpResponse.json({ ...order, id: 2, title: 'Второй заказ' }),
+    ),
+  )
+  localStorage.setItem(
+    STORAGE_KEYS.draft,
+    JSON.stringify({ title: 'Черновик нового заказа' }),
+  )
+
+  const first = renderEdit(1)
+  const title = await screen.findByLabelText('Название')
+  await userEvent.clear(title)
+  await userEvent.type(title, 'Правка первого заказа')
+
+  await waitFor(
+    () => {
+      const raw = localStorage.getItem(STORAGE_KEYS.editDrafts)
+      expect(raw).not.toBeNull()
+      expect(JSON.parse(raw as string)['1']).toMatchObject({
+        title: 'Правка первого заказа',
+      })
+    },
+    { timeout: 3_000 },
+  )
+  first.unmount()
+
+  const second = renderEdit(2)
+  const secondTitle = await screen.findByLabelText('Название')
+  await waitFor(() => expect(secondTitle).toHaveValue('Второй заказ'))
+  second.unmount()
+
+  renderEdit(1)
+  expect(await screen.findByLabelText('Название')).toHaveValue('Правка первого заказа')
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.draft) as string)).toEqual({
+    title: 'Черновик нового заказа',
+  })
+})
+
+test('clears only the saved order edit draft on success', async () => {
+  server.use(
+    http.get('/api/v1/orders/1', () => HttpResponse.json(order)),
+    http.patch('/api/v1/orders/1', async ({ request }) => {
+      const patched = (await request.json()) as Record<string, unknown>
+      return HttpResponse.json({ ...order, ...patched })
+    }),
+  )
+  localStorage.setItem(
+    STORAGE_KEYS.draft,
+    JSON.stringify({ title: 'Черновик нового заказа' }),
+  )
+
+  renderEdit(1)
+  const title = await screen.findByLabelText('Название')
+  await userEvent.clear(title)
+  await userEvent.type(title, 'Сохранённая правка')
+  await waitFor(
+    () => {
+      const stored = JSON.parse(
+        localStorage.getItem(STORAGE_KEYS.editDrafts) ?? '{}',
+      ) as Record<string, unknown>
+      expect(stored['1']).toBeDefined()
+    },
+    { timeout: 3_000 },
+  )
+
+  await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+  expect(await screen.findByText('Карточка заказа')).toBeInTheDocument()
+  expect(localStorage.getItem(STORAGE_KEYS.editDrafts)).toBeNull()
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.draft) as string)).toEqual({
+    title: 'Черновик нового заказа',
+  })
+})
+
+test('saves an order with an unchanged past deadline and omits it from PATCH', async () => {
+  let patched: Record<string, unknown> | undefined
+  const pastDeadline = '2020-01-01T10:00:00Z'
+  server.use(
+    http.get('/api/v1/orders/1', () =>
+      HttpResponse.json({ ...order, deadline: pastDeadline }),
+    ),
+    http.patch('/api/v1/orders/1', async ({ request }) => {
+      patched = (await request.json()) as Record<string, unknown>
+      return HttpResponse.json({ ...order, deadline: pastDeadline, ...patched })
+    }),
+  )
+
+  renderEdit(1)
+  const title = await screen.findByLabelText('Название')
+  await userEvent.clear(title)
+  await userEvent.type(title, 'Заголовок без смены срока')
+  await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+  expect(await screen.findByText('Карточка заказа')).toBeInTheDocument()
+  expect(patched).toMatchObject({ title: 'Заголовок без смены срока' })
+  expect(patched).not.toHaveProperty('deadline')
+})
+
+test('rejects changing a deadline to a past date in edit mode', async () => {
+  let patched = 0
+  server.use(
+    http.get('/api/v1/orders/1', () =>
+      HttpResponse.json({ ...order, deadline: '2020-01-01T10:00:00Z' }),
+    ),
+    http.patch('/api/v1/orders/1', () => {
+      patched += 1
+      return HttpResponse.json(order)
+    }),
+  )
+
+  renderEdit(1)
+  const deadline = await screen.findByLabelText('Срок')
+  fireEvent.change(deadline, { target: { value: '2019-05-01T10:00' } })
+  await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+  expect(await screen.findByText('Срок должен быть в будущем')).toBeInTheDocument()
+  expect(patched).toBe(0)
+})
+
+test('shows a localized server error when saving is rejected', async () => {
+  server.use(
+    http.get('/api/v1/orders/1', () => HttpResponse.json(order)),
+    http.patch('/api/v1/orders/1', () =>
+      HttpResponse.json(
+        {
+          detail: 'Недостаточно прав для редактирования заказа',
+          error_code: 'order_access_denied',
+        },
+        { status: 403 },
+      ),
+    ),
+  )
+
+  renderEdit(1)
+  const title = await screen.findByLabelText('Название')
+  await userEvent.clear(title)
+  await userEvent.type(title, 'Попытка правки')
+  await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Недостаточно прав для редактирования заказа',
+  )
+})
+
+test('shows a localized server validation error from a 422 response', async () => {
+  server.use(
+    http.get('/api/v1/orders/1', () => HttpResponse.json(order)),
+    http.patch('/api/v1/orders/1', () =>
+      HttpResponse.json(
+        {
+          detail: [
+            {
+              msg: 'max_price должен быть больше или равен min_price',
+              loc: ['body', 'max_price'],
+            },
+          ],
+        },
+        { status: 422 },
+      ),
+    ),
+  )
+
+  renderEdit(1)
+  const title = await screen.findByLabelText('Название')
+  await userEvent.clear(title)
+  await userEvent.type(title, 'Попытка правки')
+  await userEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'max_price должен быть больше или равен min_price',
+  )
 })

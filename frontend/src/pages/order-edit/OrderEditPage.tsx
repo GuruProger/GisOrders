@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { fetchOrder } from '@/api/orders'
-import { createOrder, updateOrder } from '@/api/orders'
+import { createOrder, fetchOrder, updateOrder, type OrderInput } from '@/api/orders'
+import { ApiError } from '@/api/errors'
 import { qk } from '@/api/queryKeys'
 import { useToast } from '@/app/providers'
 import type { Point } from '@/entities/order/lib/distance'
 import { useSession } from '@/features/auth/session'
+import { fetchMe } from '@/features/auth/profile-api'
 import { PickPointMap } from '@/features/pick-point/PickPointMap'
 import { PhotoUploader } from '@/features/upload-photos/PhotoUploader'
 import { TREE_TYPES } from '@/shared/config/trees'
@@ -22,11 +23,20 @@ import { zodResolver } from '@/shared/lib/zodResolver'
 import { useForm } from 'react-hook-form'
 import {
   EMPTY_FORM,
-  orderSchema,
+  createOrderSchema,
   toOrderInput,
+  toOrderUpdateInput,
   type OrderFormValues,
 } from './schema'
-import { clearDraft, draftToFormValues, loadDraft, saveDraft } from './draft'
+import {
+  clearDraft,
+  clearEditDraft,
+  draftToFormValues,
+  loadDraft,
+  loadEditDraft,
+  saveDraft,
+  saveEditDraft,
+} from './draft'
 
 /** Converts an ISO timestamp into the value a `datetime-local` input expects. */
 function toLocalInput(iso: string): string {
@@ -48,11 +58,16 @@ export function OrderEditPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const status = useSession((state) => state.status)
   const user = useSession((state) => state.user)
+  const setUser = useSession((state) => state.setUser)
 
-  // The draft is read once: it is the source for form values, the map point
-  // and the uploaded photo list, so a reload restores the whole screen.
-  const [draft] = useState(() => (isEdit ? null : loadDraft()))
+  // Create and edit drafts live in separate stores: editing an order must
+  // never overwrite or clear the draft of a new order. Edit drafts are keyed
+  // by order id so each order restores only its own unsaved changes.
+  const [draft] = useState(() =>
+    isEdit && orderId !== null ? loadEditDraft(orderId) : loadDraft(),
+  )
   const [point, setPoint] = useState<Point | null>(draft?.point ?? null)
   const [pointError, setPointError] = useState<string | null>(null)
   const [photos, setPhotos] = useState<string[]>(draft?.photos ?? [])
@@ -60,8 +75,15 @@ export function OrderEditPage() {
 
   const [initialValues] = useState<OrderFormValues>(() => draftToFormValues(draft))
 
+  // The server deadline loaded for this order; an unchanged past deadline is
+  // allowed in edit mode and omitted from the PATCH payload.
+  const originalDeadlineRef = useRef<string | null>(null)
+  const [schema] = useState(() =>
+    createOrderSchema({ unchangedDeadline: () => originalDeadlineRef.current }),
+  )
+
   const form = useForm<OrderFormValues>({
-    resolver: zodResolver(orderSchema),
+    resolver: zodResolver(schema),
     defaultValues: initialValues,
     mode: 'onSubmit',
   })
@@ -74,14 +96,55 @@ export function OrderEditPage() {
   })
 
   const order = isEdit ? orderQuery.data : undefined
+  const isAdmin = user?.is_admin === true
+  const isOwner = user !== null && order !== undefined && user.id === order.customer_id
   // Owners may edit only open orders; administrators moderate any status.
-  const locked =
-    isEdit && order !== undefined && order.status !== 'open' && user?.is_admin !== true
+  const canEdit =
+    isEdit && order !== undefined && (isAdmin || (isOwner && order.status === 'open'))
+  const isForeignOrder =
+    isEdit && order !== undefined && user !== null && !isOwner && !isAdmin
+  const lockedMessage =
+    isEdit && order !== undefined && user !== null
+      ? isForeignOrder
+        ? 'Это заказ другого пользователя — редактировать его может только владелец.'
+        : !canEdit
+          ? 'Редактирование недоступно: заказ уже в работе или закрыт.'
+          : null
+      : null
+  const locked = lockedMessage !== null
 
-  // Prefill once the order arrives; photos and the point come from the server.
+  // A recovered profile (retry button) restores editing rights without reload.
+  const retryProfile = useMutation({
+    mutationFn: fetchMe,
+    onSuccess: (profile) => setUser(profile),
+  })
+
+  // Refs keep draft snapshots on the latest point/photos inside the single
+  // `watch` subscription without relying on a render closure.
+  const pointRef = useRef<Point | null>(point)
+  pointRef.current = point
+  const photosRef = useRef<string[]>(photos)
+  photosRef.current = photos
+
+  // Persist the create-mode draft (debounced inside saveDraft). Writing only
+  // when the snapshot changes keeps StrictMode's double mount from creating an
+  // empty draft, while point/photo changes still save immediately (P34).
+  const draftSnapshot = useRef<string | null>(
+    isEdit
+      ? null
+      : JSON.stringify({
+          ...EMPTY_FORM,
+          ...draftToFormValues(draft),
+          point: draft?.point ?? null,
+          photos: draft?.photos ?? [],
+        }),
+  )
+
+  // Prefill once the order arrives; photos and the point come from the server
+  // unless a per-order edit draft adds the user's unsaved changes.
   useEffect(() => {
     if (!order) return
-    reset({
+    const serverValues: OrderFormValues = {
       title: order.title,
       description: order.description,
       min_price: order.min_price === null ? '' : String(order.min_price),
@@ -91,27 +154,38 @@ export function OrderEditPage() {
       tree_type: order.tree_type,
       tree_height: String(order.tree_height),
       tree_diameter: String(order.tree_diameter),
-    })
-    setPhotos(order.photos ?? [])
-    setPoint({ lat: order.lat, lon: order.lon })
-  }, [order, reset])
+    }
+    const restoreDraft = isEdit && canEdit && draft !== null
+    const values = restoreDraft ? draftToFormValues(draft) : serverValues
+    const nextPoint =
+      restoreDraft && draft.point !== null
+        ? draft.point
+        : { lat: order.lat, lon: order.lon }
+    const nextPhotos = restoreDraft ? draft.photos : order.photos ?? []
 
-  // Persist the create-mode draft (debounced inside saveDraft). Writing only
-  // when the snapshot changes keeps StrictMode's double mount from creating an
-  // empty draft, while point/photo changes still save immediately (P34).
-  const draftSnapshot = useRef(
-    JSON.stringify({
+    originalDeadlineRef.current = serverValues.deadline
+    reset(values)
+    setPhotos(nextPhotos)
+    setPoint(nextPoint)
+    photosRef.current = nextPhotos
+    pointRef.current = nextPoint
+    draftSnapshot.current = JSON.stringify({
       ...EMPTY_FORM,
-      ...draftToFormValues(draft),
-      point: draft?.point ?? null,
-      photos: draft?.photos ?? [],
-    }),
-  )
+      ...values,
+      point: nextPoint,
+      photos: nextPhotos,
+    })
+  }, [order, reset, isEdit, draft, canEdit])
 
   useEffect(() => {
     if (isEdit) return
     const persist = () => {
-      const snapshot = { ...EMPTY_FORM, ...form.getValues(), point, photos }
+      const snapshot = {
+        ...EMPTY_FORM,
+        ...form.getValues(),
+        point: pointRef.current,
+        photos: photosRef.current,
+      }
       const serialized = JSON.stringify(snapshot)
       if (serialized === draftSnapshot.current) return
       draftSnapshot.current = serialized
@@ -122,11 +196,31 @@ export function OrderEditPage() {
     return () => subscription.unsubscribe()
   }, [watch, isEdit, point, photos, form])
 
+  useEffect(() => {
+    if (!isEdit || !canEdit || orderId === null) return
+    const persist = () => {
+      const snapshot = {
+        ...EMPTY_FORM,
+        ...form.getValues(),
+        point: pointRef.current,
+        photos: photosRef.current,
+      }
+      const serialized = JSON.stringify(snapshot)
+      if (serialized === draftSnapshot.current) return
+      draftSnapshot.current = serialized
+      saveEditDraft(orderId, snapshot)
+    }
+    persist()
+    const subscription = watch(() => persist())
+    return () => subscription.unsubscribe()
+  }, [watch, isEdit, canEdit, orderId, point, photos, form])
+
   const save = useMutation({
-    mutationFn: (input: Parameters<typeof createOrder>[0]) =>
-      isEdit ? updateOrder(orderId as number, input) : createOrder(input),
+    mutationFn: (input: Partial<OrderInput>) =>
+      isEdit ? updateOrder(orderId as number, input) : createOrder(input as OrderInput),
     onSuccess: async (saved) => {
-      if (!isEdit) clearDraft()
+      if (isEdit && orderId !== null) clearEditDraft(orderId)
+      else clearDraft()
       await queryClient.invalidateQueries({ queryKey: qk.orders.all })
       toast.show(isEdit ? 'Изменения сохранены' : 'Заказ опубликован')
       navigate(`/orders/${saved.id}`)
@@ -134,6 +228,7 @@ export function OrderEditPage() {
   })
 
   const submit = handleSubmit((values) => {
+    if (locked) return
     if (!point) {
       setPointError('Поставьте точку на карте')
       return
@@ -141,11 +236,14 @@ export function OrderEditPage() {
     // Uploads run in parallel; publishing mid-upload would drop them.
     if (uploading > 0) return
     setPointError(null)
-    save.mutate({ ...toOrderInput(values, point), photos })
+    const input = isEdit
+      ? toOrderUpdateInput(values, point, originalDeadlineRef.current)
+      : toOrderInput(values, point)
+    save.mutate({ ...input, photos })
   })
 
   const serverError =
-    save.error instanceof Error ? save.error.message : 'Не удалось сохранить заказ'
+    save.error instanceof ApiError ? save.error.message : 'Не удалось сохранить заказ'
 
   if (isEdit && orderQuery.isError) {
     return (
@@ -171,6 +269,51 @@ export function OrderEditPage() {
     )
   }
 
+  // Without a profile we cannot tell owner from stranger or read the admin
+  // flag, so never render an editable form: show loading or a retry state.
+  if (isEdit && user === null) {
+    if (status === 'loading') {
+      return (
+        <section className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-6">
+          <Skeleton className="h-10 w-2/3" />
+          <Skeleton className="h-96 w-full" />
+        </section>
+      )
+    }
+
+    return (
+      <section className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-6">
+        <h1 className="text-2xl font-semibold text-forest-900">Редактирование заказа</h1>
+        <EmptyState
+          title="Не удалось подтвердить доступ"
+          description="Не получилось загрузить профиль. Проверьте соединение и попробуйте ещё раз."
+          action={
+            status === 'authenticated' ? (
+              <Button
+                loading={retryProfile.isPending}
+                onClick={() => retryProfile.mutate()}
+              >
+                Повторить
+              </Button>
+            ) : (
+              <Button onClick={() => navigate('/login')}>Войти</Button>
+            )
+          }
+        />
+        {retryProfile.isError && (
+          <p
+            role="alert"
+            className="rounded-lg bg-terracotta-50 px-3 py-2 text-sm text-terracotta-600"
+          >
+            {retryProfile.error instanceof ApiError
+              ? retryProfile.error.message
+              : 'Не удалось загрузить профиль'}
+          </p>
+        )}
+      </section>
+    )
+  }
+
   return (
     <section className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-6">
       <h1 className="text-2xl font-semibold text-forest-900">
@@ -181,10 +324,10 @@ export function OrderEditPage() {
         <p className="text-sm text-muted-strong">Черновик сохраняется автоматически</p>
       )}
 
-      {locked && (
+      {lockedMessage && (
         <Card className="p-4">
-          <p className="text-sm text-muted-strong">
-            Редактирование недоступно: заказ уже в работе или закрыт.
+          <p role="status" className="text-sm text-muted-strong">
+            {lockedMessage}
           </p>
         </Card>
       )}

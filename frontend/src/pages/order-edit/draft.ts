@@ -11,23 +11,43 @@ export interface OrderDraft extends OrderFormValues {
   photos: string[]
 }
 
-let timer: ReturnType<typeof setTimeout> | null = null
+/**
+ * One debounced timer per storage key: the create draft and each order's edit
+ * draft are written independently, so one mode cannot cancel another's save.
+ */
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
 
-/** Debounced write: bursts of keystrokes produce a single storage update. */
-export function saveDraft(draft: OrderDraft): void {
-  if (timer !== null) clearTimeout(timer)
-  timer = setTimeout(() => {
-    timer = null
-    setJson(STORAGE_KEYS.draft, draft)
-  }, 500)
+function scheduleSave(key: string, write: () => void): void {
+  const pending = timers.get(key)
+  if (pending !== undefined) clearTimeout(pending)
+  timers.set(
+    key,
+    setTimeout(() => {
+      timers.delete(key)
+      write()
+    }, 500),
+  )
 }
 
-export function loadDraft(): OrderDraft | null {
-  const draft = getJson<OrderDraft>(STORAGE_KEYS.draft)
-  if (draft === null || typeof draft !== 'object') return null
+function cancelSave(key: string): void {
+  const pending = timers.get(key)
+  if (pending === undefined) return
+  clearTimeout(pending)
+  timers.delete(key)
+}
 
-  // Storage is user-editable: drop malformed point/photo values instead of
-  // letting them reach the map or the photo list.
+function editDraftTimerKey(orderId: number): string {
+  return `${STORAGE_KEYS.editDrafts}:${orderId}`
+}
+
+/**
+ * Storage is user-editable: drop malformed point/photo values instead of
+ * letting them reach the map or the photo list.
+ */
+function normalizeDraft(raw: unknown): OrderDraft | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+
+  const draft = raw as Partial<OrderDraft>
   const rawPoint = draft.point as unknown
   const point =
     rawPoint !== null &&
@@ -47,11 +67,48 @@ export function loadDraft(): OrderDraft | null {
   return { ...draftToFormValues(draft), point, photos }
 }
 
+/** Debounced write: bursts of keystrokes produce a single storage update. */
+export function saveDraft(draft: OrderDraft): void {
+  scheduleSave(STORAGE_KEYS.draft, () => setJson(STORAGE_KEYS.draft, draft))
+}
+
+export function loadDraft(): OrderDraft | null {
+  return normalizeDraft(getJson<unknown>(STORAGE_KEYS.draft))
+}
+
+function readEditDrafts(): Record<string, unknown> {
+  const stored = getJson<unknown>(STORAGE_KEYS.editDrafts)
+  if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) return {}
+  return stored as Record<string, unknown>
+}
+
+/** Edit drafts live in their own key, keyed by order id, so create is untouched. */
+export function saveEditDraft(orderId: number, draft: OrderDraft): void {
+  scheduleSave(editDraftTimerKey(orderId), () => {
+    const all = readEditDrafts()
+    all[String(orderId)] = draft
+    setJson(STORAGE_KEYS.editDrafts, all)
+  })
+}
+
+export function loadEditDraft(orderId: number): OrderDraft | null {
+  return normalizeDraft(readEditDrafts()[String(orderId)])
+}
+
+export function clearEditDraft(orderId: number): void {
+  cancelSave(editDraftTimerKey(orderId))
+  const all = readEditDrafts()
+  if (!(String(orderId) in all)) return
+  delete all[String(orderId)]
+  if (Object.keys(all).length === 0) removeItem(STORAGE_KEYS.editDrafts)
+  else setJson(STORAGE_KEYS.editDrafts, all)
+}
+
 /**
  * Turns a stored draft into form values. Older drafts may miss fields, so
  * every value falls back to the empty form instead of `undefined`.
  */
-export function draftToFormValues(draft: OrderDraft | null): OrderFormValues {
+export function draftToFormValues(draft: OrderDraft | null | Partial<OrderDraft>): OrderFormValues {
   if (draft === null) return EMPTY_FORM
   return {
     title: draft.title ?? '',
@@ -66,11 +123,16 @@ export function draftToFormValues(draft: OrderDraft | null): OrderFormValues {
   }
 }
 
-/** Cancels a pending write and drops the stored draft. */
+/** Cancels a pending write and drops the stored create-mode draft. */
 export function clearDraft(): void {
-  if (timer !== null) {
-    clearTimeout(timer)
-    timer = null
-  }
+  cancelSave(STORAGE_KEYS.draft)
   removeItem(STORAGE_KEYS.draft)
+}
+
+/** Cancels every pending draft write and drops both draft stores (tests, logout). */
+export function clearAllDrafts(): void {
+  for (const pending of timers.values()) clearTimeout(pending)
+  timers.clear()
+  removeItem(STORAGE_KEYS.draft)
+  removeItem(STORAGE_KEYS.editDrafts)
 }
