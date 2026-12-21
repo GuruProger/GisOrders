@@ -106,3 +106,34 @@ test('does not fit bounds without results', () => {
 
   expect(mapApi.fitBounds).not.toHaveBeenCalled()
 })
+
+function stubReducedMotion(reduce: boolean): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: reduce && query.includes('prefers-reduced-motion'),
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
+
+test('jumps to the selected marker instead of flying when reduced motion is on', () => {
+  stubReducedMotion(true)
+
+  render(<MapView markers={markers} center={center} selectedId={8} />)
+
+  expect(mapApi.flyTo).not.toHaveBeenCalled()
+  expect(mapApi.setView).toHaveBeenCalledWith([55.8, 37.7], expect.any(Number))
+})
+
+test('disables the fitBounds animation when reduced motion is on', () => {
+  stubReducedMotion(true)
+
+  render(<MapView markers={markers} center={center} fitBounds />)
+
+  const [, options] = mapApi.fitBounds.mock.calls[0]!
+  expect(options).toMatchObject({ animate: false, maxZoom: expect.any(Number) })
+})

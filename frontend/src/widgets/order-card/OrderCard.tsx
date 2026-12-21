@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import type { Order } from '@/api/types'
 import { distanceKm, formatDistance, type Point } from '@/entities/order/lib/distance'
 import { cn } from '@/shared/lib/cn'
@@ -11,6 +12,8 @@ export interface OrderCardProps {
   order: Order
   userPoint: Point
   onClick?: () => void
+  /** When set, the card body becomes a router link to the order details. */
+  to?: string
   selected?: boolean
   /** Optional response action shown beside the card (used on the map screen). */
   onRespond?: () => void
@@ -18,7 +21,32 @@ export interface OrderCardProps {
 
 const PROPOSAL_FORMS: [string, string, string] = ['отклик', 'отклика', 'откликов']
 
-function TreeGlyph() {
+/**
+ * Broadleaf species get a round crown; everything else keeps the conifer
+ * silhouette, so the feed no longer shows one and the same icon for every tree.
+ */
+const BROADLEAF_TYPES = new Set([
+  'берёза',
+  'дуб',
+  'липа',
+  'клён',
+  'тополь',
+  'осина',
+  'ольха',
+  'ива',
+  'ясень',
+  'вяз',
+  'яблоня',
+  'вишня',
+  'слива',
+  'груша',
+  'черёмуха',
+  'рябина',
+])
+
+function TreeGlyph({ type }: { type: string }) {
+  const broadleaf = BROADLEAF_TYPES.has(type.trim().toLowerCase())
+
   return (
     <svg
       viewBox="0 0 24 24"
@@ -29,15 +57,36 @@ function TreeGlyph() {
       strokeLinejoin="round"
       className="size-5"
       aria-hidden="true"
+      data-tree-shape={broadleaf ? 'broadleaf' : 'conifer'}
     >
-      <path d="M12 3 7 10h3l-3 5h10l-3-5h3L12 3Z" />
-      <path d="M12 15v6" />
+      {broadleaf ? (
+        <>
+          <circle cx="12" cy="9" r="5.5" />
+          <path d="M12 14.5V21" />
+          <path d="m12 17.5 2.5-1.5M12 16l-2.5-1.5" />
+        </>
+      ) : (
+        <>
+          <path d="M12 3 7 10h3l-3 5h10l-3-5h3L12 3Z" />
+          <path d="M12 15v6" />
+        </>
+      )}
     </svg>
   )
 }
 
+const bodyClasses =
+  'flex min-h-16 w-full flex-col rounded-xl p-4 text-left transition-colors hover:bg-sage-100/60 focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:ring-inset focus-visible:outline-none'
+
 /** Feed list item: title, distance/deadline/species, status, price, proposals. */
-export function OrderCard({ order, userPoint, onClick, selected = false, onRespond }: OrderCardProps) {
+export function OrderCard({
+  order,
+  userPoint,
+  onClick,
+  to,
+  selected = false,
+  onRespond,
+}: OrderCardProps) {
   const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
 
   const photo = order.photos?.[0]
@@ -50,7 +99,7 @@ export function OrderCard({ order, userPoint, onClick, selected = false, onRespo
       <div className="flex items-start gap-3">
         <span className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-sage-100 text-muted-strong">
           <span className="absolute inset-0 grid place-items-center">
-            <TreeGlyph />
+            <TreeGlyph type={order.tree_type} />
           </span>
           {photo !== undefined && failedPhoto !== photo ? (
             <img
@@ -97,20 +146,20 @@ export function OrderCard({ order, userPoint, onClick, selected = false, onRespo
   return (
     <div role="listitem">
       <Card className={cn('overflow-hidden', selected && 'ring-2 ring-moss-600')}>
-        {onClick ? (
-          <button
-            type="button"
-            onClick={onClick}
-            className="flex min-h-16 w-full flex-col rounded-xl p-4 text-left transition-colors hover:bg-sage-100/60 focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:ring-inset focus-visible:outline-none"
-          >
+        {to !== undefined ? (
+          <Link to={to} onClick={onClick} className={bodyClasses}>
+            {content}
+          </Link>
+        ) : onClick ? (
+          <button type="button" onClick={onClick} className={bodyClasses}>
             {content}
           </button>
         ) : (
           <div className="p-4">{content}</div>
         )}
         {onRespond && (
-          <div className="flex justify-end px-4 pb-4">
-            <Button size="sm" onClick={onRespond}>
+          <div className="px-4 pb-4">
+            <Button size="sm" className="w-full" onClick={onRespond}>
               Откликнуться
             </Button>
           </div>

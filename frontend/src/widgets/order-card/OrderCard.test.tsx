@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { OrderCard } from './OrderCard'
 
 const baseOrder = {
@@ -59,6 +60,48 @@ test('optional response action is rendered as a separate button', async () => {
     />,
   )
 
-  await userEvent.click(screen.getByRole('button', { name: 'Откликнуться' }))
+  const button = screen.getByRole('button', { name: 'Откликнуться' })
+  expect(button).toHaveClass('w-full')
+
+  await userEvent.click(button)
   expect(onRespond).toHaveBeenCalledTimes(1)
+})
+
+test('with `to` the card body is a link to the order details', async () => {
+  const onClick = vi.fn()
+  const onRespond = vi.fn()
+  render(
+    <MemoryRouter>
+      <OrderCard
+        order={baseOrder}
+        userPoint={{ lat: 55.7558, lon: 37.6173 }}
+        to="/orders/1"
+        onClick={onClick}
+        onRespond={onRespond}
+      />
+    </MemoryRouter>,
+  )
+
+  const link = screen.getByRole('link', { name: /Спилить сухое дерево/ })
+  expect(link).toHaveAttribute('href', '/orders/1')
+
+  await userEvent.click(link)
+  expect(onClick).toHaveBeenCalledTimes(1)
+  expect(onRespond).not.toHaveBeenCalled()
+})
+
+test('tree glyph reflects coniferous and broadleaf species', () => {
+  const { container, rerender } = render(
+    <OrderCard order={baseOrder} userPoint={{ lat: 55.7558, lon: 37.6173 }} />,
+  )
+  expect(container.querySelector('[data-tree-shape="conifer"]')).toBeInTheDocument()
+
+  rerender(
+    <OrderCard
+      order={{ ...baseOrder, tree_type: 'берёза' }}
+      userPoint={{ lat: 55.7558, lon: 37.6173 }}
+    />,
+  )
+  expect(container.querySelector('[data-tree-shape="broadleaf"]')).toBeInTheDocument()
+  expect(container.querySelector('[data-tree-shape="conifer"]')).not.toBeInTheDocument()
 })

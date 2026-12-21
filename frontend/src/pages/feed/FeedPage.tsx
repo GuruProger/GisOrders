@@ -1,22 +1,33 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { fetchAvailableOrders, FEED_PAGE_SIZE } from '@/api/orders'
 import { qk } from '@/api/queryKeys'
 import type { FeedFilters } from '@/api/types'
 import { AutoSearchToggle } from '@/features/auto-search/AutoSearchToggle'
 import { ActiveFilters, countActiveFilters } from '@/features/filters/ActiveFilters'
 import { FiltersSheet } from '@/features/filters/FiltersSheet'
-import { DEFAULT_FILTERS, nextRadius, parseFilters, toSearchParams } from '@/features/filters/model'
+import {
+  DEFAULT_FILTERS,
+  MAX_RADIUS_KM,
+  isMaxRadius,
+  nextRadius,
+  parseFilters,
+  toSearchParams,
+} from '@/features/filters/model'
 import { SearchBar } from '@/features/filters/SearchBar'
-import { requestGeolocation, useUserPoint } from '@/features/user-point/model'
+import {
+  geolocationErrorMessage,
+  requestGeolocationDetailed,
+  useUserPoint,
+} from '@/features/user-point/model'
 import { useRoleMode } from '@/features/switch-role/model'
 import { plural } from '@/shared/lib/plural'
 import { Button } from '@/shared/ui/Button'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { Skeleton } from '@/shared/ui/Skeleton'
 import { OrderCard } from '@/widgets/order-card/OrderCard'
-import { MapView } from '@/widgets/map/MapView'
+import { MapView, prefersReducedMotion } from '@/widgets/map/MapView'
 import { buildMarkers } from '@/widgets/map/markers'
 
 const ORDER_FORMS: [string, string, string] = ['заказ', 'заказа', 'заказов']
@@ -45,13 +56,14 @@ function FeedSkeleton() {
 
 /** Feed of available orders around the user's point, with an infinite list. */
 export function FeedPage() {
-  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [point, setPoint] = useUserPoint()
   const [mode] = useRoleMode()
   const isCustomer = mode === 'customer'
   const [sheetOpen, setSheetOpen] = useState(false)
   const [locating, setLocating] = useState(false)
+  const [locateError, setLocateError] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
   const [highlightId, setHighlightId] = useState<number | null>(null)
   const search = searchParams.toString()
 
@@ -106,6 +118,9 @@ export function FeedPage() {
   const searchQuery = filters?.q ?? (searchParams.get('q') ?? '')
   const activeCount = filters ? countActiveFilters(filters) : 0
   const filtersLabel = activeCount > 0 ? `Фильтры · ${activeCount}` : 'Фильтры'
+  // Filters travel in the address bar, so the map must inherit them verbatim.
+  const mapHref = search === '' ? '/map' : `/map?${search}`
+  const atMaxRadius = filters !== null && isMaxRadius(filters.radiusKm)
 
   function applyFilters(next: FeedFilters): void {
     const pointChanged =
@@ -129,7 +144,7 @@ export function FeedPage() {
   }
 
   function widenRadius(): void {
-    if (!filters) return
+    if (!filters || isMaxRadius(filters.radiusKm)) return
     applyFilters({ ...filters, radiusKm: nextRadius(filters.radiusKm) })
   }
 
@@ -142,18 +157,33 @@ export function FeedPage() {
     setHighlightId(id)
     const card = cardRefs.current.get(id)
     if (card && typeof card.scrollIntoView === 'function') {
-      card.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      card.scrollIntoView({
+        block: 'nearest',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
     }
   }
 
   async function handleRequestLocation(): Promise<void> {
+    if (locating) return
     setLocating(true)
+    setLocateError(null)
     try {
-      const next = await requestGeolocation()
-      if (next) setPoint(next)
+      const result = await requestGeolocationDetailed()
+      if (!result.ok) {
+        setLocateError(geolocationErrorMessage(result.reason))
+        return
+      }
+      setPoint(result.point)
     } finally {
       setLocating(false)
     }
+  }
+
+  /** Pull-to-refresh and retries share one visible, announced status. */
+  function refresh(): void {
+    setRefreshing(true)
+    void refetch().finally(() => setRefreshing(false))
   }
 
   function handleTouchStart(event: TouchEvent<HTMLElement>): void {
@@ -173,7 +203,7 @@ export function FeedPage() {
     pullStart.current = null
     if (start === null) return
     const end = event.changedTouches[0]?.clientY
-    if (end !== undefined && end - start > PULL_THRESHOLD_PX && atTop()) void refetch()
+    if (end !== undefined && end - start > PULL_THRESHOLD_PX && atTop()) refresh()
   }
 
   const showEmpty = filters !== null && !query.isLoading && !query.isError && orders.length === 0
@@ -191,6 +221,19 @@ export function FeedPage() {
           <div className="flex flex-col gap-1">
             <h1 className="text-2xl font-semibold text-forest-900">Заказы рядом</h1>
             {orders.length > 0 && <p className="text-sm text-muted-strong">{countLabel}</p>}
+            {(refreshing || query.isRefetching) && !query.isFetchingNextPage && (
+              <p
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-2 text-sm font-medium text-moss-600"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-3 animate-spin rounded-full border-2 border-moss-600 border-t-transparent"
+                />
+                Обновляем заказы…
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col gap-2">
@@ -204,7 +247,7 @@ export function FeedPage() {
               >
                 {filtersLabel}
               </Button>
-              <Link to="/map" className={secondaryLinkClasses}>
+              <Link to={mapHref} className={secondaryLinkClasses}>
                 Карта
               </Link>
               <AutoSearchToggle
@@ -217,24 +260,34 @@ export function FeedPage() {
           </div>
 
           {point === null ? (
-            <EmptyState
-              title="Укажите, где искать"
-              description={
-                isCustomer
-                  ? 'Разрешите геолокацию или выберите точку на карте — покажем заказы других заказчиков. Свои заказы вы найдёте в разделе «Мои заказы».'
-                  : 'Разрешите геолокацию или выберите точку на карте — покажем заказы рядом.'
-              }
-              action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button loading={locating} onClick={() => void handleRequestLocation()}>
-                    Разрешить геолокацию
-                  </Button>
-                  <Link to="/map" className={secondaryLinkClasses}>
-                    Выбрать на карте
-                  </Link>
-                </div>
-              }
-            />
+            <div className="flex flex-col gap-2">
+              <EmptyState
+                title="Укажите, где искать"
+                description={
+                  isCustomer
+                    ? 'Разрешите геолокацию или выберите точку на карте — покажем заказы других заказчиков. Свои заказы вы найдёте в разделе «Мои заказы».'
+                    : 'Разрешите геолокацию или выберите точку на карте — покажем заказы рядом.'
+                }
+                action={
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button loading={locating} onClick={() => void handleRequestLocation()}>
+                      Разрешить геолокацию
+                    </Button>
+                    <Link to={mapHref} className={secondaryLinkClasses}>
+                      Выбрать на карте
+                    </Link>
+                  </div>
+                }
+              />
+              {locateError !== null && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-line bg-card p-3 text-sm font-medium text-terracotta-600"
+                >
+                  {locateError}
+                </p>
+              )}
+            </div>
           ) : query.isLoading ? (
             <FeedSkeleton />
           ) : query.isError && orders.length === 0 ? (
@@ -263,8 +316,14 @@ export function FeedPage() {
                     : 'Попробуйте увеличить радиус поиска или изменить фильтры.'
                 }
                 action={
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <Button onClick={widenRadius}>Увеличить радиус</Button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {atMaxRadius ? (
+                      <p className="text-sm text-muted-strong">
+                        Радиус {MAX_RADIUS_KM} км — максимальный
+                      </p>
+                    ) : (
+                      <Button onClick={widenRadius}>Увеличить радиус</Button>
+                    )}
                     {isCustomer && (
                       <Link to="/my/orders" className={secondaryLinkClasses}>
                         Мои заказы
@@ -307,8 +366,8 @@ export function FeedPage() {
                     <OrderCard
                       order={order}
                       userPoint={point}
+                      to={`/orders/${order.id}`}
                       selected={highlightId === order.id}
-                      onClick={() => navigate(`/orders/${order.id}`)}
                     />
                   </div>
                 ))}

@@ -1,6 +1,11 @@
 import { act, renderHook } from '@testing-library/react'
 import { STORAGE_KEYS } from '@/shared/lib/storage'
-import { useUserPoint, requestGeolocation } from './model'
+import {
+  geolocationErrorMessage,
+  requestGeolocation,
+  requestGeolocationDetailed,
+  useUserPoint,
+} from './model'
 
 function stubGeolocation(getCurrentPosition: Geolocation['getCurrentPosition']): void {
   Object.defineProperty(navigator, 'geolocation', {
@@ -122,4 +127,74 @@ test('requestGeolocation resolves null without a geolocation API', async () => {
   Reflect.deleteProperty(navigator, 'geolocation')
 
   await expect(requestGeolocation()).resolves.toBeNull()
+})
+
+test('requestGeolocationDetailed returns the resolved point', async () => {
+  stubGeolocation(((success: PositionCallback) => {
+    success({
+      coords: {
+        latitude: 59.93,
+        longitude: 30.33,
+        accuracy: 5,
+        altitude: null,
+        altitudeAccuracy: null,
+        heading: null,
+        speed: null,
+      },
+      timestamp: Date.now(),
+    } as unknown as GeolocationPosition)
+  }) as unknown as Geolocation['getCurrentPosition'])
+
+  await expect(requestGeolocationDetailed()).resolves.toEqual({
+    ok: true,
+    point: { lat: 59.93, lon: 30.33 },
+  })
+})
+
+test('requestGeolocationDetailed distinguishes a denial from an unavailable position', async () => {
+  stubGeolocation(((
+    _success: PositionCallback,
+    error: PositionErrorCallback,
+  ) => {
+    error({
+      code: 1,
+      message: 'denied',
+      PERMISSION_DENIED: 1,
+      POSITION_UNAVAILABLE: 2,
+      TIMEOUT: 3,
+    })
+  }) as unknown as Geolocation['getCurrentPosition'])
+  await expect(requestGeolocationDetailed()).resolves.toEqual({ ok: false, reason: 'denied' })
+
+  stubGeolocation(((
+    _success: PositionCallback,
+    error: PositionErrorCallback,
+  ) => {
+    error({
+      code: 2,
+      message: 'unavailable',
+      PERMISSION_DENIED: 1,
+      POSITION_UNAVAILABLE: 2,
+      TIMEOUT: 3,
+    })
+  }) as unknown as Geolocation['getCurrentPosition'])
+  await expect(requestGeolocationDetailed()).resolves.toEqual({
+    ok: false,
+    reason: 'unavailable',
+  })
+})
+
+test('requestGeolocationDetailed reports an unsupported browser', async () => {
+  Reflect.deleteProperty(navigator, 'geolocation')
+
+  await expect(requestGeolocationDetailed()).resolves.toEqual({
+    ok: false,
+    reason: 'unsupported',
+  })
+})
+
+test('geolocationErrorMessage explains every failure in Russian', () => {
+  expect(geolocationErrorMessage('denied')).toContain('запрещён')
+  expect(geolocationErrorMessage('unsupported')).toContain('не поддерживает')
+  expect(geolocationErrorMessage('unavailable')).toContain('Не удалось')
 })

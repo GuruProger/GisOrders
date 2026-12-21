@@ -10,6 +10,15 @@ const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 const DEFAULT_ZOOM = 13
 const FOCUS_ZOOM = 15
 
+/**
+ * True when the user asked the system to reduce motion. Leaflet's `flyTo` and
+ * animated `fitBounds` are skipped then: the viewport jumps instead of gliding.
+ */
+export function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 export interface MapViewProps {
   markers: MapMarker[]
   center: Point
@@ -49,7 +58,8 @@ interface RecenterProps {
 }
 
 /** Keeps the viewport on the user point and follows the selected marker. */
-function Recenter({ center, selected }: RecenterProps) {  const map = useMap()
+function Recenter({ center, selected }: RecenterProps) {
+  const map = useMap()
   const { lat, lon } = center
   const selectedId = selected?.id
   const selectedLat = selected?.lat
@@ -61,7 +71,8 @@ function Recenter({ center, selected }: RecenterProps) {  const map = useMap()
 
   useEffect(() => {
     if (selectedLat === undefined || selectedLon === undefined) return
-    map.flyTo([selectedLat, selectedLon], FOCUS_ZOOM)
+    if (prefersReducedMotion()) map.setView([selectedLat, selectedLon], FOCUS_ZOOM)
+    else map.flyTo([selectedLat, selectedLon], FOCUS_ZOOM)
   }, [map, selectedId, selectedLat, selectedLon])
 
   return null
@@ -80,7 +91,11 @@ function FitBounds({ center, markers }: { center: Point; markers: MapMarker[] })
       ...markers.map((marker): [number, number] => [marker.lat, marker.lon]),
     ]
 
-    map.fitBounds(L.latLngBounds(corners), { padding: [96, 56], maxZoom: FOCUS_ZOOM })
+    map.fitBounds(L.latLngBounds(corners), {
+      padding: [96, 56],
+      maxZoom: FOCUS_ZOOM,
+      animate: !prefersReducedMotion(),
+    })
     // `markerSignature` collapses the array identity into the values that matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, center.lat, center.lon, markerSignature])

@@ -15,9 +15,17 @@ export const DEFAULT_FILTERS: Omit<FeedFilters, 'lat' | 'lon'> = {
 /** Шаги радиуса «увеличить радиус» в ленте и на карте. */
 export const RADIUS_STEPS = [5, 10, 25, 50] as const
 
+/** Максимальный радиус поиска: дальше «увеличить радиус» нечего. */
+export const MAX_RADIUS_KM: number = RADIUS_STEPS[RADIUS_STEPS.length - 1] ?? 50
+
 /** Следующий шаг радиуса после текущего; на максимуме остаётся 50 км. */
 export function nextRadius(current: number): number {
-  return RADIUS_STEPS.find((step) => step > current) ?? 50
+  return RADIUS_STEPS.find((step) => step > current) ?? MAX_RADIUS_KM
+}
+
+/** True when the radius cannot grow any further (50 км). */
+export function isMaxRadius(radius: number): boolean {
+  return radius >= MAX_RADIUS_KM
 }
 
 const SORT_FIELDS: readonly SortField[] = ['created_at', 'deadline', 'min_price']

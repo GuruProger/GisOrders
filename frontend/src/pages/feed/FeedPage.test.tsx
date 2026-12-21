@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import type { Order } from '@/api/types'
@@ -48,6 +48,8 @@ afterEach(() => {
   setRoleMode('customer')
   localStorage.clear()
   Reflect.deleteProperty(navigator, 'geolocation')
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  vi.unstubAllGlobals()
 })
 
 afterAll(() => server.close())
@@ -300,4 +302,154 @@ test('loads next page on demand', async () => {
 
   await vi.waitFor(() => expect(calls).toBe(2))
   expect(pages).toEqual(['1', '2'])
+})
+
+test('the map link keeps the current search and filters', async () => {
+  server.use(
+    http.get('/api/v1/orders/available', () =>
+      HttpResponse.json([], { headers: { 'X-Total-Count': '0' } }),
+    ),
+  )
+  const search = new URLSearchParams({ q: 'спил', radius: '25' }).toString()
+
+  render(<FeedPage />, {
+    wrapper: ({ children }) => (
+      <TestProviders initialEntries={[`/?${search}`]}>{children}</TestProviders>
+    ),
+  })
+
+  await screen.findByText('По запросу ничего не найдено')
+  expect(screen.getByRole('link', { name: 'Карта' })).toHaveAttribute('href', `/map?${search}`)
+})
+
+test('«Выбрать на карте» keeps the query string too', async () => {
+  localStorage.clear()
+  Reflect.deleteProperty(navigator, 'geolocation')
+  const search = 'radius=25'
+
+  render(<FeedPage />, {
+    wrapper: ({ children }) => (
+      <TestProviders initialEntries={[`/?${search}`]}>{children}</TestProviders>
+    ),
+  })
+
+  expect(await screen.findByRole('link', { name: 'Выбрать на карте' })).toHaveAttribute(
+    'href',
+    `/map?${search}`,
+  )
+})
+
+test('reports a denied geolocation in the empty state', async () => {
+  localStorage.clear()
+  Object.defineProperty(navigator, 'geolocation', {
+    configurable: true,
+    value: {
+      getCurrentPosition: (
+        _success: PositionCallback,
+        error?: PositionErrorCallback | null,
+      ) => {
+        error?.({
+          code: 1,
+          message: 'denied',
+          PERMISSION_DENIED: 1,
+          POSITION_UNAVAILABLE: 2,
+          TIMEOUT: 3,
+        } as GeolocationPositionError)
+      },
+    },
+  })
+
+  render(<FeedPage />, { wrapper: TestProviders })
+
+  expect(await screen.findByText('Укажите, где искать')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Разрешить геолокацию' }))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Доступ к геолокации запрещён',
+  )
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.point) ?? 'null')).toBeNull()
+})
+
+test('at 50 km the feed does not offer to widen the radius again', async () => {
+  let calls = 0
+  server.use(
+    http.get('/api/v1/orders/available', () => {
+      calls += 1
+      return HttpResponse.json([], { headers: { 'X-Total-Count': '0' } })
+    }),
+  )
+
+  render(<FeedPage />, {
+    wrapper: ({ children }) => (
+      <TestProviders initialEntries={['/?radius=50']}>{children}</TestProviders>
+    ),
+  })
+
+  expect(await screen.findByText('В радиусе 50 км заказов нет')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Увеличить радиус' })).not.toBeInTheDocument()
+  expect(screen.getByText('Радиус 50 км — максимальный')).toBeInTheDocument()
+  expect(calls).toBe(1)
+})
+
+test('pull-to-refresh shows a visible status while reloading', async () => {
+  let calls = 0
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  server.use(
+    http.get('/api/v1/orders/available', async () => {
+      calls += 1
+      if (calls > 1) await gate
+      return HttpResponse.json([order], { headers: { 'X-Total-Count': '1' } })
+    }),
+  )
+
+  render(<FeedPage />, { wrapper: TestProviders })
+  await screen.findByText('Спилить сухое дерево')
+
+  const section = screen.getByRole('heading', { name: 'Заказы рядом' }).closest('section')!
+  fireEvent.touchStart(section, { touches: [{ clientY: 0 }] })
+  fireEvent.touchMove(section, { touches: [{ clientY: 90 }] })
+  fireEvent.touchEnd(section, { changedTouches: [{ clientY: 90 }] })
+
+  expect(await screen.findByRole('status')).toHaveTextContent('Обновляем заказы…')
+
+  await act(async () => {
+    release()
+  })
+  await vi.waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  expect(calls).toBe(2)
+})
+
+test('honours prefers-reduced-motion when scrolling to a highlighted order', async () => {
+  const scrollIntoView = vi.fn()
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value: scrollIntoView,
+  })
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true,
+    media: '(prefers-reduced-motion: reduce)',
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+  server.use(
+    http.get('/api/v1/orders/available', () =>
+      HttpResponse.json([order], { headers: { 'X-Total-Count': '1' } }),
+    ),
+  )
+
+  render(<FeedPage />, { wrapper: TestProviders })
+  await screen.findByText('Спилить сухое дерево')
+
+  await userEvent.click(screen.getByRole('button', { name: '2\u00A0000\u00A0₽' }))
+
+  expect(scrollIntoView).toHaveBeenCalledWith(
+    expect.objectContaining({ behavior: 'auto', block: 'nearest' }),
+  )
 })

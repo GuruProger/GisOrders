@@ -1,4 +1,11 @@
-import { DEFAULT_FILTERS, parseFilters, toSearchParams } from './model'
+import {
+  DEFAULT_FILTERS,
+  MAX_RADIUS_KM,
+  isMaxRadius,
+  nextRadius,
+  parseFilters,
+  toSearchParams,
+} from './model'
 
 const point = { lat: 55.75, lon: 37.61 }
 
@@ -62,4 +69,13 @@ test('short url keys are used in the address bar', () => {
   expect(params.get('order')).toBe('asc')
   expect(params.has('lat')).toBe(false)
   expect(params.has('lon')).toBe(false)
+})
+
+test('radius steps stop at the 50 km maximum', () => {
+  expect(nextRadius(10)).toBe(25)
+  expect(nextRadius(25)).toBe(50)
+  expect(nextRadius(50)).toBe(50)
+  expect(MAX_RADIUS_KM).toBe(50)
+  expect(isMaxRadius(50)).toBe(true)
+  expect(isMaxRadius(25)).toBe(false)
 })
