@@ -100,7 +100,10 @@ export function OrderPage() {
   const isOwner = user !== null && order !== null && user.id === order.customer_id
   // Administrators may manage (and edit) any order, just like its owner.
   const canManage = isOwner || user?.is_admin === true
-  const canRespond = !canManage && order?.status === 'open'
+  // Until the profile is restored after a transient session error (`user ===
+  // null`), do not guess the visitor's role and do not expose owner/executor
+  // actions that may be wrong.
+  const canRespond = user !== null && !canManage && order?.status === 'open'
 
   const close = useMutation({
     mutationFn: () => closeOrder(id, closeReason.trim() || undefined),
@@ -139,6 +142,7 @@ export function OrderPage() {
   // their own proposal was accepted, whether completion is confirmed and
   // where the chat is.
   const needsMyProposal =
+    user !== null &&
     !canManage &&
     (order?.status === 'open' ||
       order?.status === 'assigned' ||
@@ -513,6 +517,15 @@ export function OrderPage() {
       {priceMissing && isOwner && order.status === 'open' && (
         <p className="text-sm text-muted-strong">
           Укажите цену при редактировании, чтобы исполнителям было проще выбрать заказ.
+        </p>
+      )}
+
+      {user === null && (
+        <p
+          role="status"
+          className="rounded-xl border border-line bg-card p-4 text-sm text-muted-strong"
+        >
+          Загружаем профиль…
         </p>
       )}
 

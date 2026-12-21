@@ -129,6 +129,20 @@ test('own open order shows edit and close actions', async () => {
   expect(document.title).toContain(order.title)
 })
 
+test('does not expose role actions until the profile is restored', async () => {
+  useSession.setState({ user: null, status: 'authenticated' })
+  serveOrder(order)
+
+  renderOrder()
+
+  expect(await screen.findByRole('heading', { name: order.title })).toBeInTheDocument()
+  expect(screen.getByText('Загружаем профиль…')).toHaveAttribute('role', 'status')
+  expect(screen.queryByRole('button', { name: 'Редактировать' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Закрыть заказ' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Откликнуться' })).not.toBeInTheDocument()
+})
+
 test('other user open order shows respond action in executor mode', async () => {
   serveOrder({ ...order, customer_id: 99 })
   serveMyProposals(() => [])

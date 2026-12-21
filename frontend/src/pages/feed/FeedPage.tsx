@@ -368,6 +368,7 @@ export function FeedPage() {
                       userPoint={point}
                       to={`/orders/${order.id}`}
                       selected={highlightId === order.id}
+                      headingLevel={2}
                     />
                   </div>
                 ))}

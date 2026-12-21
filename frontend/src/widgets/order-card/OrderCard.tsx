@@ -17,6 +17,8 @@ export interface OrderCardProps {
   selected?: boolean
   /** Optional response action shown beside the card (used on the map screen). */
   onRespond?: () => void
+  /** Keep the document outline sequential: feed cards follow the page h1. */
+  headingLevel?: 2 | 3
 }
 
 const PROPOSAL_FORMS: [string, string, string] = ['отклик', 'отклика', 'откликов']
@@ -86,8 +88,10 @@ export function OrderCard({
   to,
   selected = false,
   onRespond,
+  headingLevel = 3,
 }: OrderCardProps) {
   const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
+  const HeadingTag = headingLevel === 2 ? 'h2' : 'h3'
 
   const photo = order.photos?.[0]
   const distance = formatDistance(distanceKm(userPoint, { lat: order.lat, lon: order.lon }))
@@ -113,7 +117,9 @@ export function OrderCard({
           ) : null}
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="line-clamp-2 text-base font-semibold text-forest-900">{order.title}</h3>
+          <HeadingTag className="line-clamp-2 text-base font-semibold text-forest-900">
+            {order.title}
+          </HeadingTag>
           <p className="mt-1 truncate text-sm text-muted-strong">
             <span>{distance}</span> · <span>{deadline}</span> · {order.tree_type},{' '}
             {order.tree_height} м

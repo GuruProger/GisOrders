@@ -65,6 +65,9 @@ test('renders first page of orders', async () => {
 
   expect(await screen.findByText('Спилить сухое дерево')).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Заказы рядом' })).toBeInTheDocument()
+  expect(
+    screen.getByRole('heading', { level: 2, name: 'Спилить сухое дерево' }),
+  ).toBeInTheDocument()
   expect(screen.getByText('12 заказов · 10 км')).toBeInTheDocument()
   expect(screen.getByRole('list')).toBeInTheDocument()
 })
