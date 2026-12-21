@@ -62,6 +62,17 @@ function notificationApi(): typeof Notification | undefined {
   return undefined
 }
 
+/**
+ * Current browser notification permission, or `'unsupported'` when the
+ * Notification API is missing. Used to decide whether an automatic
+ * subscription is allowed without a user gesture.
+ */
+export function pushPermission(): NotificationPermission | 'unsupported' {
+  const Notifications = notificationApi()
+  if (!Notifications) return 'unsupported'
+  return Notifications.permission
+}
+
 let pendingSubscription: Promise<PushSubscription> | null = null
 
 async function createBrowserSubscription(): Promise<PushSubscription> {
@@ -160,7 +171,12 @@ let activeRegistrations = 0
 
 /**
  * Registers the custom service worker (`/push-sw.js`) and subscribes to Web Push
- * if VAPID public key is configured and the user is authenticated.
+ * when the VAPID public key is configured, the user is authenticated and the
+ * notification permission is already granted.
+ *
+ * It never requests permission: the prompt must come from an explicit user
+ * gesture (`enablePushSubscription`, e.g. the auto-search switch), otherwise a
+ * login-time prompt can burn the only chance to opt in.
  *
  * Returns a teardown function that unsubscribes from push when the session ends.
  */
@@ -177,6 +193,12 @@ export function registerPush(): (() => void) | null {
   let subscriptionRef: PushSubscription | null = null
 
   async function init() {
+    // `registerPush` runs right after login, outside any user gesture. Asking
+    // for permission there would consume the single prompt browsers allow and
+    // can permanently burn the opt-in, so the automatic path only subscribes
+    // when the user already granted notifications (previous visit or the
+    // explicit auto-search toggle, which requests permission from a gesture).
+    if (pushPermission() !== 'granted') return
     try {
       const subscription = await ensureBrowserSubscription()
       // Cleanup may have run while the browser was still creating the
@@ -265,20 +287,24 @@ export async function enablePushSubscription(): Promise<PushEnableStatus> {
   }
 
   const Notifications = notificationApi()
-  if (!Notifications || typeof Notifications.requestPermission !== 'function') {
-    return 'unsupported'
-  }
+  if (!Notifications) return 'unsupported'
 
-  let permission: NotificationPermission
-  try {
-    permission = await Notifications.requestPermission()
-  } catch (error) {
-    if (import.meta.env.DEV) {
-      console.warn('[push] permission request failed:', error)
+  // Already granted: skip `requestPermission()`. This keeps a retry after the
+  // user enabled notifications in site settings working even though the
+  // browser no longer shows a prompt, and never asks twice in one gesture.
+  let permission: NotificationPermission = Notifications.permission
+  if (permission !== 'granted') {
+    if (typeof Notifications.requestPermission !== 'function') return 'unsupported'
+    try {
+      permission = await Notifications.requestPermission()
+    } catch (error) {
+      if (import.meta.env.DEV) {
+        console.warn('[push] permission request failed:', error)
+      }
+      return 'failed'
     }
-    return 'failed'
+    if (permission !== 'granted') return 'denied'
   }
-  if (permission !== 'granted') return 'denied'
 
   async function subscribeAndRegister(): Promise<PushEnableStatus> {
     const subscription = await ensureBrowserSubscription()

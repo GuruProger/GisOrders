@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { subscribePush, unsubscribePush } from '@/features/auth/api'
 import { useSession } from '@/features/auth/session'
-import { enablePushSubscription, registerPush } from './push'
+import { enablePushSubscription, pushPermission, registerPush } from './push'
 
 vi.mock('@/shared/config/env', () => ({
   VAPID_PUBLIC_KEY: 'AAAA',
@@ -21,6 +21,11 @@ function setNotification(value: unknown): void {
 function clearNotification(): void {
   Reflect.deleteProperty(window, 'Notification')
   Reflect.deleteProperty(globalThis, 'Notification')
+}
+
+interface NotificationMock {
+  permission: NotificationPermission
+  requestPermission: ReturnType<typeof vi.fn>
 }
 
 function installPushMocks(options: { permission?: NotificationPermission | 'missing' } = {}) {
@@ -48,13 +53,17 @@ function installPushMocks(options: { permission?: NotificationPermission | 'miss
     value: class PushManager {},
   })
 
+  let notification: NotificationMock | undefined
   if (options.permission !== 'missing') {
-    setNotification({
-      requestPermission: vi.fn().mockResolvedValue(options.permission ?? 'granted'),
-    })
+    const permission = options.permission ?? 'granted'
+    notification = {
+      permission,
+      requestPermission: vi.fn().mockResolvedValue(permission),
+    }
+    setNotification(notification)
   }
 
-  return { subscription, registration, register }
+  return { subscription, registration, register, notification }
 }
 
 afterEach(() => {
@@ -66,11 +75,15 @@ afterEach(() => {
   clearNotification()
 })
 
-test('enablePushSubscription requests permission, subscribes and posts to the backend', async () => {
-  const { subscription, registration, register } = installPushMocks({ permission: 'granted' })
+test('enablePushSubscription subscribes when permission is already granted', async () => {
+  const { subscription, registration, register, notification } = installPushMocks({
+    permission: 'granted',
+  })
 
   await expect(enablePushSubscription()).resolves.toBe('subscribed')
 
+  // No second prompt: the permission was granted earlier.
+  expect(notification?.requestPermission).not.toHaveBeenCalled()
   expect(register).toHaveBeenCalledWith('/push-sw.js', { scope: '/' })
   expect(registration.update).toHaveBeenCalled()
   expect(registration.pushManager.subscribe).toHaveBeenCalledTimes(1)
@@ -82,6 +95,69 @@ test('enablePushSubscription requests permission, subscribes and posts to the ba
   expect(useSession.getState().pushSubscription).toMatchObject({
     endpoint: subscription.endpoint,
   })
+})
+
+test('enablePushSubscription asks for permission from the user gesture while it is default', async () => {
+  const { registration, notification } = installPushMocks({ permission: 'default' })
+  notification?.requestPermission.mockResolvedValue('granted')
+
+  await expect(enablePushSubscription()).resolves.toBe('subscribed')
+
+  expect(notification?.requestPermission).toHaveBeenCalledTimes(1)
+  expect(registration.pushManager.subscribe).toHaveBeenCalledTimes(1)
+  expect(subscribePush).toHaveBeenCalledTimes(1)
+})
+
+test('pushPermission reports the current browser permission', () => {
+  installPushMocks({ permission: 'default' })
+  expect(pushPermission()).toBe('default')
+
+  clearNotification()
+  expect(pushPermission()).toBe('unsupported')
+})
+
+test('registerPush does not subscribe automatically while permission is default', async () => {
+  const { subscription, registration, register } = installPushMocks({ permission: 'default' })
+
+  const teardown = registerPush()
+  expect(teardown).not.toBeNull()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  // A prompt outside a user gesture would burn the one chance to opt in.
+  expect(register).not.toHaveBeenCalled()
+  expect(registration.pushManager.subscribe).not.toHaveBeenCalled()
+  expect(subscribePush).not.toHaveBeenCalled()
+  expect(subscription.unsubscribe).not.toHaveBeenCalled()
+
+  teardown?.()
+})
+
+test('registerPush does not subscribe automatically when permission was denied', async () => {
+  const { registration, register } = installPushMocks({ permission: 'denied' })
+
+  const teardown = registerPush()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  expect(register).not.toHaveBeenCalled()
+  expect(registration.pushManager.subscribe).not.toHaveBeenCalled()
+  expect(subscribePush).not.toHaveBeenCalled()
+
+  teardown?.()
+})
+
+test('registerPush subscribes automatically when permission is already granted', async () => {
+  const { subscription, registration } = installPushMocks({ permission: 'granted' })
+
+  const teardown = registerPush()
+  await vi.waitFor(() =>
+    expect(registration.pushManager.subscribe).toHaveBeenCalledTimes(1),
+  )
+  await vi.waitFor(() => expect(subscribePush).toHaveBeenCalledTimes(1))
+  expect(subscribePush).toHaveBeenCalledWith(
+    expect.objectContaining({ endpoint: subscription.endpoint }),
+  )
+
+  teardown?.()
 })
 
 test('enablePushSubscription reports denied permission without subscribing', async () => {

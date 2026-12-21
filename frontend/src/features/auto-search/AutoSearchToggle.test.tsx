@@ -51,7 +51,7 @@ test('renders nothing in customer mode', () => {
   expect(screen.queryByRole('switch', { name: 'Автопоиск' })).not.toBeInTheDocument()
 })
 
-test('is disabled and explains why when there is no point', async () => {
+test('is disabled and shows a visible reason when there is no point', async () => {
   let gets = 0
   server.use(
     http.get(AUTO_SEARCH_URL, () => {
@@ -67,7 +67,16 @@ test('is disabled and explains why when there is no point', async () => {
   await vi.waitFor(() => expect(toggle).not.toHaveAttribute('aria-busy'))
   expect(toggle).toBeDisabled()
   expect(toggle).toHaveTextContent('Автопоиск')
-  expect(toggle).toHaveAttribute('title', expect.stringContaining('точк'))
+
+  // The reason must be visible text linked to the switch, not only a `title`
+  // tooltip that mobile and screen-reader users never see.
+  const hint = screen.getByText('Укажите точку поиска, чтобы включить автопоиск')
+  expect(hint).toBeVisible()
+  expect(toggle).toHaveAccessibleDescription(
+    'Укажите точку поиска, чтобы включить автопоиск',
+  )
+  expect(toggle).toHaveAttribute('aria-describedby', hint.id)
+  expect(toggle).not.toHaveAttribute('title')
 })
 
 test('enabling asks for push, PUTs the current area and flips the switch on', async () => {
@@ -98,9 +107,11 @@ test('enabling asks for push, PUTs the current area and flips the switch on', as
   expect(putBody).toEqual({ lat: POINT.lat, lon: POINT.lon, radius_km: 10 })
   expect(contentType).toContain('application/json')
   expect(await screen.findByText('Автопоиск включён')).toBeInTheDocument()
+  // A single status line replaces the old green button + overlapping toast.
+  expect(screen.getAllByText('Автопоиск включён')).toHaveLength(1)
 })
 
-test('a denied push permission shows an error and makes no PUT', async () => {
+test('a denied push permission shows persistent guidance and can be retried', async () => {
   let puts = 0
   server.use(
     http.get(AUTO_SEARCH_URL, () => HttpResponse.json(null)),
@@ -116,10 +127,27 @@ test('a denied push permission shows an error and makes no PUT', async () => {
   await vi.waitFor(() => expect(toggle).toBeEnabled())
   await userEvent.click(toggle)
 
-  expect(await screen.findByText('Разрешите уведомления в браузере')).toBeInTheDocument()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Разрешите уведомления в браузере')
+  expect(alert).toHaveTextContent('в настройках браузера')
   expect(puts).toBe(0)
   expect(toggle).toHaveAttribute('aria-checked', 'false')
   expect(enablePushSubscription).toHaveBeenCalledTimes(1)
+  // The guidance is announced with the switch, not only in a 4 s toast.
+  expect(toggle).toHaveAttribute('aria-describedby', alert.id)
+
+  // Retry from the persistent action once notifications were allowed in the
+  // browser settings.
+  vi.mocked(enablePushSubscription).mockResolvedValue('subscribed')
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Повторить включение автопоиска' }),
+  )
+
+  await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
+  expect(puts).toBe(1)
+  expect(
+    screen.queryByText('Разрешите уведомления в браузере'),
+  ).not.toBeInTheDocument()
 })
 
 test('persisted auto-search renders the switch on without a redundant PUT', async () => {
@@ -407,7 +435,7 @@ test('a failed auto-search GET shows an error with retry and disables the switch
   expect(gets).toBe(2)
 })
 
-test('a failed sync shows a toast, does not loop, and retries on the next change', async () => {
+test('a failed sync keeps the failed area, does not loop and can be retried', async () => {
   let puts = 0
   const bodies: { lat: number; lon: number; radius_km: number }[] = []
   server.use(
@@ -436,15 +464,27 @@ test('a failed sync shows a toast, does not loop, and retries on the next change
   await vi.waitFor(() => expect(toggle).toBeEnabled())
 
   await userEvent.click(screen.getByRole('button', { name: 'move' }))
-  expect(
-    await screen.findByText('Не удалось обновить область автопоиска'),
-  ).toBeInTheDocument()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Не удалось обновить область автопоиска')
   await vi.waitFor(() => expect(puts).toBe(1))
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(puts).toBe(1)
 
-  await userEvent.click(screen.getByRole('button', { name: 'widen' }))
+  // The failed target is preserved and retried exactly as it was requested.
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Повторить обновление области' }),
+  )
   await vi.waitFor(() => expect(puts).toBe(2))
+  expect(bodies.at(-1)).toEqual({ lat: 56.1, lon: 38.2, radius_km: 10 })
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByText('Не удалось обновить область автопоиска'),
+    ).not.toBeInTheDocument(),
+  )
+
+  // A later change still syncs normally after a recovered failure.
+  await userEvent.click(screen.getByRole('button', { name: 'widen' }))
+  await vi.waitFor(() => expect(puts).toBe(3))
   expect(bodies.at(-1)).toEqual({ lat: 56.1, lon: 38.2, radius_km: 25 })
 })
 
