@@ -21,14 +21,20 @@ export interface ToastAction {
   onClick(): void
 }
 
+export type ToastTone = 'success' | 'error'
+
 export interface ToastOptions {
   durationMs?: number
   action?: ToastAction
+  /** Overrides the tone inferred from the message text. */
+  tone?: ToastTone
 }
 
 interface ToastEntry {
   id: number
   message: string
+  tone: ToastTone
+  durationMs: number
   action?: ToastAction
 }
 
@@ -46,37 +52,107 @@ export function useToast(): ToastContextValue {
 
 const TOAST_TTL_MS = 4_000
 
+/**
+ * Existing call sites show failures as «Не удалось…» / «Ошибка…». Inferring
+ * the tone keeps those messages assertive without editing every page, while
+ * successes stay in a polite `status` region (used by the admin e2e).
+ */
+const ERROR_MESSAGE = /^(?:не удалось|ошибка|не получилось)/i
+
+function inferTone(message: string, options?: ToastOptions): ToastTone {
+  if (options?.tone) return options.tone
+  return ERROR_MESSAGE.test(message.trim()) ? 'error' : 'success'
+}
+
+/**
+ * One toast with its own auto-dismiss timer. Hovering or focusing pauses the
+ * countdown, so a keyboard user can reach the action or close button; the
+ * timer resumes from the remaining time on leave/blur.
+ */
+function ToastItem({
+  toast,
+  onDismiss,
+}: {
+  toast: ToastEntry
+  onDismiss: (id: number) => void
+}) {
+  const [paused, setPaused] = useState(false)
+  const remaining = useRef(toast.durationMs)
+  const startedAt = useRef(0)
+
+  useEffect(() => {
+    if (paused) return
+    startedAt.current = Date.now()
+    const timer = window.setTimeout(() => onDismiss(toast.id), remaining.current)
+    return () => {
+      window.clearTimeout(timer)
+      remaining.current = Math.max(0, remaining.current - (Date.now() - startedAt.current))
+    }
+  }, [paused, onDismiss, toast.id])
+
+  return (
+    <div
+      role={toast.tone === 'error' ? 'alert' : 'status'}
+      aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
+      aria-atomic="true"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setPaused(false)
+        }
+      }}
+      className="pointer-events-auto flex w-full max-w-md items-start gap-2 rounded-[var(--radius-card)] bg-forest-800 px-4 py-3 text-sm text-white shadow-[var(--shadow-toast)]"
+    >
+      <span className="min-w-0 flex-1 py-0.5">{toast.message}</span>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            toast.action?.onClick()
+            onDismiss(toast.id)
+          }}
+          className="shrink-0 rounded-lg px-2 py-1 font-semibold text-mint-300 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
+        >
+          {toast.action.label}
+        </button>
+      )}
+      <button
+        type="button"
+        aria-label="Закрыть уведомление"
+        onClick={() => onDismiss(toast.id)}
+        className="-mr-1 grid size-8 shrink-0 place-items-center rounded-lg text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
+      >
+        <span aria-hidden="true" className="text-lg leading-none">
+          ×
+        </span>
+      </button>
+    </div>
+  )
+}
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastEntry[]>([])
   const nextId = useRef(0)
-  const timers = useRef(new Map<number, number>())
-
-  useEffect(
-    () => () => {
-      for (const timer of timers.current.values()) window.clearTimeout(timer)
-      timers.current.clear()
-    },
-    [],
-  )
 
   const dismiss = useCallback((id: number) => {
-    const timer = timers.current.get(id)
-    if (timer !== undefined) {
-      window.clearTimeout(timer)
-      timers.current.delete(id)
-    }
     setToasts((current) => current.filter((toast) => toast.id !== id))
   }, [])
 
   const show = useCallback((message: string, options?: ToastOptions) => {
     nextId.current += 1
     const id = nextId.current
-    setToasts((current) => [...current, { id, message, action: options?.action }])
-    const timer = window.setTimeout(() => {
-      timers.current.delete(id)
-      setToasts((current) => current.filter((toast) => toast.id !== id))
-    }, options?.durationMs ?? TOAST_TTL_MS)
-    timers.current.set(id, timer)
+    setToasts((current) => [
+      ...current,
+      {
+        id,
+        message,
+        tone: inferTone(message, options),
+        durationMs: options?.durationMs ?? TOAST_TTL_MS,
+        action: options?.action,
+      },
+    ])
   }, [])
 
   const value = useMemo(() => ({ show }), [show])
@@ -84,30 +160,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div
-        aria-live="polite"
-        role="status"
-        className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex flex-col items-center gap-2 px-4 lg:bottom-6"
-      >
+      <div className="pointer-events-none fixed inset-x-0 bottom-[var(--toast-offset)] z-[var(--z-toast)] flex flex-col items-center gap-2 px-4">
         {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-xl bg-forest-800 px-4 py-3 text-sm text-white shadow-lg"
-          >
-            <span className="min-w-0 flex-1">{toast.message}</span>
-            {toast.action && (
-              <button
-                type="button"
-                onClick={() => {
-                  toast.action?.onClick()
-                  dismiss(toast.id)
-                }}
-                className="shrink-0 rounded-lg px-2 py-1 font-semibold text-mint-300 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
-              >
-                {toast.action.label}
-              </button>
-            )}
-          </div>
+          <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />
         ))}
       </div>
     </ToastContext.Provider>

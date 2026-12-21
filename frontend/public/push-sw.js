@@ -70,3 +70,104 @@ self.addEventListener('notificationclick', (event) => {
     }),
   )
 })
+
+// ---------------------------------------------------------------------------
+// Offline shell. The same worker stays the single registered service worker,
+// so push handlers above and the offline fallback below share one lifecycle.
+// ---------------------------------------------------------------------------
+
+const SHELL_CACHE = 'gisorders-shell-v1'
+const OFFLINE_URL = '/offline.html'
+const STATIC_ASSET = /\.(?:js|css|png|svg|webp|jpe?g|ico|woff2?)$/
+
+self.addEventListener('install', (event) => {
+  if (!self.caches) return
+  event.waitUntil(
+    self.caches
+      .open(SHELL_CACHE)
+      .then((cache) => cache.addAll([OFFLINE_URL]))
+      .then(() => {
+        if (typeof self.skipWaiting === 'function') return self.skipWaiting()
+        return undefined
+      })
+      .catch(() => undefined),
+  )
+})
+
+self.addEventListener('activate', (event) => {
+  if (self.clients && typeof self.clients.claim === 'function') {
+    event.waitUntil(self.clients.claim().catch(() => undefined))
+  }
+})
+
+function offlineResponse() {
+  return new Response(
+    '<!doctype html><html lang="ru"><meta charset="utf-8"><title>Нет подключения — GisOrders</title><body><h1>Нет подключения к интернету</h1><p>Проверьте подключение и повторите попытку.</p></body></html>',
+    {
+      status: 503,
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    },
+  )
+}
+
+function cachedOfflinePage() {
+  if (!self.caches) return Promise.resolve(undefined)
+  return self.caches
+    .match(OFFLINE_URL)
+    .then((cached) => cached || undefined)
+    .catch(() => undefined)
+}
+
+function isApiOrUpload(url) {
+  return (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/media/') ||
+    url.pathname.startsWith('/ws')
+  )
+}
+
+self.addEventListener('fetch', (event) => {
+  const request = event.request
+  if (!request || request.method !== 'GET') return
+
+  let url
+  try {
+    url = new URL(request.url)
+  } catch {
+    return
+  }
+  if (url.origin !== self.location.origin) return
+  if (isApiOrUpload(url)) return
+
+  // Navigations: network first, cached offline page when the network is down.
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      self.fetch(request).catch(() =>
+        cachedOfflinePage().then((cached) => cached || offlineResponse()),
+      ),
+    )
+    return
+  }
+
+  // Static assets: serve from cache when present, refresh in the background.
+  if (!STATIC_ASSET.test(url.pathname) || !self.caches) return
+  event.respondWith(
+    self.caches.match(request).then((cached) => {
+      const network = self
+        .fetch(request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone()
+            self.caches
+              .open(SHELL_CACHE)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => undefined)
+          }
+          return response
+        })
+        .catch(() => cached)
+
+      return cached || network
+    }),
+  )
+})

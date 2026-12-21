@@ -47,6 +47,12 @@ function installPushMocks() {
     configurable: true,
     value: class PushManager {},
   })
+  // Automatic registration only subscribes when permission was already granted
+  // (the prompt itself needs a user gesture).
+  Object.defineProperty(window, 'Notification', {
+    configurable: true,
+    value: { permission: 'granted', requestPermission: vi.fn().mockResolvedValue('granted') },
+  })
 
   return { subscription }
 }
@@ -61,6 +67,7 @@ afterEach(() => {
   localStorage.clear()
   Reflect.deleteProperty(navigator, 'serviceWorker')
   Reflect.deleteProperty(window, 'PushManager')
+  Reflect.deleteProperty(window, 'Notification')
 })
 
 afterAll(() => server.close())
@@ -112,4 +119,20 @@ test('registers push after login without a reload and unsubscribes on logout', a
   })
 
   await waitFor(() => expect(unsubscribePush).toHaveBeenCalled())
+})
+
+test('does not subscribe on login when notification permission is still default', async () => {
+  installPushMocks()
+  Object.defineProperty(window, 'Notification', {
+    configurable: true,
+    value: { permission: 'default', requestPermission: vi.fn().mockResolvedValue('default') },
+  })
+
+  const teardown = registerPush()
+  expect(teardown).not.toBeNull()
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(subscribePush).not.toHaveBeenCalled()
+
+  teardown?.()
 })

@@ -22,12 +22,20 @@ interface ClickNotification {
   data?: { url?: string }
 }
 
-function loadWorker() {
+interface WorkerOptions {
+  caches?: unknown
+  fetch?: (input: unknown) => Promise<unknown>
+  claim?: () => Promise<void>
+  skipWaiting?: () => Promise<void>
+}
+
+function loadWorker(options: WorkerOptions = {}) {
   const listeners = new Map<string, Array<(event: unknown) => void>>()
   const notifications: Array<{ title: string; options: Record<string, unknown> }> = []
   const clients = {
     matchAll: vi.fn<() => Promise<unknown[]>>().mockResolvedValue([]),
     openWindow: vi.fn().mockResolvedValue(undefined),
+    ...(options.claim ? { claim: options.claim } : {}),
   }
   const showNotification = vi.fn(
     async (title: string, options: Record<string, unknown>) => {
@@ -43,12 +51,59 @@ function loadWorker() {
     },
     registration: { showNotification },
     clients,
+    ...(options.caches ? { caches: options.caches } : {}),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.skipWaiting ? { skipWaiting: options.skipWaiting } : {}),
   }
 
   const code = readFileSync(resolve(process.cwd(), 'public/push-sw.js'), 'utf8')
   new Function('self', code)(selfMock)
 
   return { listeners, notifications, clients, showNotification }
+}
+
+function dispatchLifecycle(worker: ReturnType<typeof loadWorker>, type: string): Promise<unknown> {
+  let waited: Promise<unknown> = Promise.resolve()
+  const event = {
+    waitUntil(promise: Promise<unknown>) {
+      waited = promise
+    },
+  }
+  for (const listener of worker.listeners.get(type) ?? []) listener(event)
+  return waited
+}
+
+interface FetchRequestStub {
+  method: string
+  url: string
+  mode?: string
+}
+
+function dispatchFetch(
+  worker: ReturnType<typeof loadWorker>,
+  request: FetchRequestStub,
+): Promise<unknown> | null {
+  const state: { responded: Promise<unknown> | null } = { responded: null }
+  const event = {
+    request,
+    respondWith(promise: Promise<unknown>) {
+      state.responded = promise
+    },
+  }
+  for (const listener of worker.listeners.get('fetch') ?? []) listener(event)
+  return state.responded
+}
+
+function createCacheMock() {
+  const cache = {
+    addAll: vi.fn().mockResolvedValue(undefined),
+    put: vi.fn().mockResolvedValue(undefined),
+  }
+  const caches = {
+    open: vi.fn().mockResolvedValue(cache),
+    match: vi.fn().mockResolvedValue(undefined),
+  }
+  return { cache, caches }
 }
 
 function dispatchPush(worker: ReturnType<typeof loadWorker>, data?: PushPayload): Promise<unknown> {
@@ -188,5 +243,125 @@ describe('push-sw.js', () => {
     expect(worker.clients.matchAll).not.toHaveBeenCalled()
     expect(client.focus).not.toHaveBeenCalled()
     expect(client.navigate).not.toHaveBeenCalled()
+  })
+
+  test('install precaches the offline page and activates the new worker', async () => {
+    const { cache, caches } = createCacheMock()
+    const skipWaiting = vi.fn().mockResolvedValue(undefined)
+    const worker = loadWorker({ caches, skipWaiting })
+
+    await dispatchLifecycle(worker, 'install')
+
+    expect(caches.open).toHaveBeenCalledWith('gisorders-shell-v1')
+    expect(cache.addAll).toHaveBeenCalledWith(['/offline.html'])
+    expect(skipWaiting).toHaveBeenCalledTimes(1)
+  })
+
+  test('activate claims open clients', async () => {
+    const claim = vi.fn().mockResolvedValue(undefined)
+    const worker = loadWorker({ claim })
+
+    await dispatchLifecycle(worker, 'activate')
+
+    expect(claim).toHaveBeenCalledTimes(1)
+  })
+
+  test('navigations are network-first and pass the online response through', async () => {
+    const { caches } = createCacheMock()
+    const online = { ok: true, body: 'online' }
+    const fetchMock = vi.fn().mockResolvedValue(online)
+    const worker = loadWorker({ caches, fetch: fetchMock })
+
+    const responded = dispatchFetch(worker, {
+      method: 'GET',
+      url: 'https://app.example/feed',
+      mode: 'navigate',
+    })
+
+    expect(responded).not.toBeNull()
+    await expect(responded).resolves.toBe(online)
+    expect(caches.match).not.toHaveBeenCalled()
+  })
+
+  test('offline navigation serves the cached offline page', async () => {
+    const { caches } = createCacheMock()
+    const offlinePage = { body: 'offline page' }
+    caches.match.mockResolvedValue(offlinePage)
+    const worker = loadWorker({
+      caches,
+      fetch: vi.fn().mockRejectedValue(new Error('offline')),
+    })
+
+    const responded = dispatchFetch(worker, {
+      method: 'GET',
+      url: 'https://app.example/orders/7',
+      mode: 'navigate',
+    })
+
+    await expect(responded).resolves.toBe(offlinePage)
+    expect(caches.match).toHaveBeenCalledWith('/offline.html')
+  })
+
+  test('offline navigation without a cache entry returns a Russian fallback page', async () => {
+    const { caches } = createCacheMock()
+    const worker = loadWorker({
+      caches,
+      fetch: vi.fn().mockRejectedValue(new Error('offline')),
+    })
+
+    const responded = dispatchFetch(worker, {
+      method: 'GET',
+      url: 'https://app.example/',
+      mode: 'navigate',
+    })
+
+    const response = (await responded) as Response
+    expect(response.status).toBe(503)
+    expect(await response.text()).toContain('Нет подключения')
+  })
+
+  test('API, upload and non-GET requests are never intercepted', () => {
+    const { caches } = createCacheMock()
+    const worker = loadWorker({ caches, fetch: vi.fn() })
+
+    expect(
+      dispatchFetch(worker, {
+        method: 'GET',
+        url: 'https://app.example/api/v1/orders',
+        mode: 'cors',
+      }),
+    ).toBeNull()
+    expect(
+      dispatchFetch(worker, {
+        method: 'POST',
+        url: 'https://app.example/offline.html',
+        mode: 'navigate',
+      }),
+    ).toBeNull()
+    expect(
+      dispatchFetch(worker, {
+        method: 'GET',
+        url: 'https://cdn.example/icon.png',
+        mode: 'no-cors',
+      }),
+    ).toBeNull()
+  })
+
+  test('static assets are served from cache and refreshed in the background', async () => {
+    const { cache, caches } = createCacheMock()
+    const cachedAsset = { body: 'cached' }
+    const freshAsset = { ok: true, clone: () => ({ body: 'fresh' }) }
+    caches.match.mockResolvedValue(cachedAsset)
+    const fetchMock = vi.fn().mockResolvedValue(freshAsset)
+    const worker = loadWorker({ caches, fetch: fetchMock })
+
+    const responded = dispatchFetch(worker, {
+      method: 'GET',
+      url: 'https://app.example/assets/index.js',
+      mode: 'cors',
+    })
+
+    await expect(responded).resolves.toBe(cachedAsset)
+    await vi.waitFor(() => expect(cache.put).toHaveBeenCalledTimes(1))
   })
 })

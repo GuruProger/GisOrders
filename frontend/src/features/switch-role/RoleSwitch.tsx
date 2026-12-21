@@ -44,7 +44,7 @@ export function RoleSwitch() {
     <div
       role="radiogroup"
       aria-label="Режим работы"
-      className="inline-flex items-center gap-0.5 rounded-full bg-sage-100 p-0.5"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-sage-100 p-0.5"
     >
       {options.map((option) => {
         const checked = option.value === mode
@@ -68,7 +68,7 @@ export function RoleSwitch() {
               checked ? 'bg-card text-moss-600 shadow-sm' : 'text-muted-strong hover:text-moss-600',
             )}
           >
-            <span className="leading-tight">{option.label}</span>
+            <span className="whitespace-nowrap leading-tight">{option.label}</span>
           </button>
         )
       })}

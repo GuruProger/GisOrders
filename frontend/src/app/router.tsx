@@ -20,15 +20,52 @@ import { OrderEditPage } from '@/pages/order-edit/OrderEditPage'
 import { OrderPage } from '@/pages/order/OrderPage'
 import { ProfilePage } from '@/pages/profile/ProfilePage'
 import { RegisterPage } from '@/pages/register/RegisterPage'
+import { RouteError } from './RouteError'
+import { RouteTitle } from './RouteTitle'
 
 export const router = createBrowserRouter(
   createRoutesFromElements(
-    <>
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/register" element={<RegisterPage />} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
-      <Route path="/verify-email" element={<VerifyEmailPage />} />
+    <Route errorElement={<RouteError />}>
+      <Route
+        path="/login"
+        element={
+          <RouteTitle title="Вход — GisOrders">
+            <LoginPage />
+          </RouteTitle>
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          <RouteTitle title="Регистрация — GisOrders">
+            <RegisterPage />
+          </RouteTitle>
+        }
+      />
+      <Route
+        path="/forgot-password"
+        element={
+          <RouteTitle title="Восстановление пароля — GisOrders">
+            <ForgotPasswordPage />
+          </RouteTitle>
+        }
+      />
+      <Route
+        path="/reset-password"
+        element={
+          <RouteTitle title="Сброс пароля — GisOrders">
+            <ResetPasswordPage />
+          </RouteTitle>
+        }
+      />
+      <Route
+        path="/verify-email"
+        element={
+          <RouteTitle title="Подтверждение почты — GisOrders">
+            <VerifyEmailPage />
+          </RouteTitle>
+        }
+      />
 
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
@@ -49,6 +86,6 @@ export const router = createBrowserRouter(
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>
-    </>,
+    </Route>,
   ),
 )

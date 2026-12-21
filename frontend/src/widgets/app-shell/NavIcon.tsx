@@ -33,10 +33,34 @@ const glyphs: Record<NavIconName, ReactNode> = {
       <path d="M4 21a8 8 0 0 1 16 0" />
     </>
   ),
-  shield: (
+  dashboard: (
     <>
-      <path d="M12 2L2 7l1 14 9-2 9 2 1-14L12 2z" />
-      <path d="M12 8v8M8 12l8-4-8-4M8 16l8 4-8 4" />
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    </>
+  ),
+  users: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 21a6.5 6.5 0 0 1 13 0" />
+      <path d="M16 4.8a3.5 3.5 0 0 1 0 6.4" />
+      <path d="M17.5 14.6A6.5 6.5 0 0 1 22 21" />
+    </>
+  ),
+  orders: (
+    <>
+      <path d="M21 8 12 3 3 8v8l9 5 9-5V8Z" />
+      <path d="m3 8 9 5 9-5" />
+      <path d="M12 13v8" />
+    </>
+  ),
+  audit: (
+    <>
+      <path d="M6 3h9l3 3v15H6z" />
+      <path d="M15 3v3h3" />
+      <path d="M9 11h6M9 15h6M9 19h3" />
     </>
   ),
 }
