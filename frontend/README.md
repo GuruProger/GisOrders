@@ -4,9 +4,13 @@ SPA на React 19, Vite и TypeScript. Приложение работает с 
 `/api/v1`; в dev-режиме Vite проксирует `/api` и `/media` на
 `http://127.0.0.1:8000` (см. `vite.config.ts`).
 
+**Документация проекта:** [API](../docs/api.md) ·
+[бизнес-правила](../docs/domain-rules.md) ·
+[эксплуатация](../docs/operations.md) · [AGENTS.md](../AGENTS.md).
+
 ## Требования
 
-- Node.js 20+ и pnpm 12.5.1
+- Node.js 22+ и pnpm 12.5.1
 - запущенный бэкенд на `http://127.0.0.1:8000` (подробности — в корневом
   `README.md`)
 - для e2e — браузеры Playwright (ставятся отдельной командой, см. ниже)

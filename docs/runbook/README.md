@@ -13,6 +13,10 @@
 
 Связанные документы:
 
+- [`../api.md`](../api.md) — маршруты API и форматы ответов;
+- [`../domain-rules.md`](../domain-rules.md) — бизнес-правила;
+- [`../operations.md`](../operations.md) — переменные окружения, топология,
+  миграции и CI;
 - [`../decisions/README.md`](../decisions/README.md) — архитектурные решения;
 - [`../releases/v1.1.0.md`](../releases/v1.1.0.md) — заметки текущего релиза;
 - [`../../CHANGELOG.md`](../../CHANGELOG.md) — история изменений.
