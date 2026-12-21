@@ -57,10 +57,11 @@ test('customer accepts a proposal and both sides chat', async ({
       .getByRole('dialog')
       .getByRole('button', { name: 'Принять и открыть чат' })
       .click()
-    await expect(customerPage.getByRole('heading', { name: 'Чаты' })).toBeVisible()
 
+    // Accepting an offer opens the concrete order chat directly instead of
+    // the chats list.
     const chatId = await findChatId(request, customer.access_token, order.id)
-    await customerPage.locator(`a[href="/chats/${chatId}"]`).click()
+    await expect(customerPage).toHaveURL(new RegExp(`/chats/${chatId}$`))
     await expect(customerPage.getByLabel('Сообщение')).toBeVisible()
 
     executorContext = await browser.newContext(projectContextOptions(testInfo))

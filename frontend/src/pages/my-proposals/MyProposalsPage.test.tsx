@@ -74,6 +74,7 @@ function renderPage() {
         <Route path="/my/proposals" element={<MyProposalsPage />} />
         <Route path="/orders/:id" element={<p>Заказ</p>} />
         <Route path="/chats" element={<p>Чаты</p>} />
+        <Route path="/chats/:id" element={<p>Чат</p>} />
         <Route path="/" element={<p>Лента</p>} />
       </Routes>
     </TestProviders>,
@@ -84,7 +85,10 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 
 beforeEach(() => {
   current = []
-  server.use(http.get('/api/v1/orders/proposals/my', () => HttpResponse.json(current)))
+  server.use(
+    http.get('/api/v1/orders/proposals/my', () => HttpResponse.json(current)),
+    http.get('/api/v1/chats/my', () => HttpResponse.json([])),
+  )
 })
 
 afterEach(() => {
@@ -125,6 +129,37 @@ test('pending proposals can be withdrawn, accepted ones link to chat, rejected h
   if (!rejectedCard) throw new Error('rejected card not found')
   expect(within(rejectedCard).queryByRole('button', { name: 'Отозвать' })).not.toBeInTheDocument()
   expect(within(rejectedCard).queryByRole('link', { name: 'Перейти в чат' })).not.toBeInTheDocument()
+})
+
+test('accepted proposal chat link opens the concrete chat when one exists', async () => {
+  current = [acceptedProposal]
+  server.use(
+    http.get('/api/v1/chats/my', () =>
+      HttpResponse.json([
+        {
+          id: 77,
+          order_id: 2,
+          customer_id: 3,
+          executor_id: 2,
+          proposal_id: 12,
+          is_active: true,
+          created_at: '2026-10-21T12:00:00Z',
+          updated_at: '2026-10-21T12:00:00Z',
+          last_message: null,
+          unread_count: 0,
+        },
+      ]),
+    ),
+  )
+
+  renderPage()
+
+  await vi.waitFor(() =>
+    expect(screen.getByRole('link', { name: 'Перейти в чат' })).toHaveAttribute(
+      'href',
+      '/chats/77',
+    ),
+  )
 })
 
 test('withdrawing asks for confirmation, calls the api and refreshes', async () => {

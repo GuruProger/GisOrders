@@ -49,6 +49,21 @@ function serveOrder(value: Order): void {
   server.use(http.get('/api/v1/orders/1', () => HttpResponse.json(value)))
 }
 
+function chatFor(orderId: number, id: number) {
+  return {
+    id,
+    order_id: orderId,
+    customer_id: 99,
+    executor_id: user.id,
+    proposal_id: 30,
+    is_active: true,
+    created_at: '2026-10-31T12:00:00Z',
+    updated_at: '2026-10-31T12:00:00Z',
+    last_message: null,
+    unread_count: 0,
+  }
+}
+
 /** Serves whatever the executor's proposals list currently is (mutable via `list`). */
 function serveMyProposals(list: () => (Proposal & { order: Order })[]): void {
   server.use(http.get('/api/v1/orders/proposals/my', () => HttpResponse.json(list())))
@@ -86,7 +101,10 @@ beforeEach(() => {
   setRoleMode('customer')
   useSession.setState({ user, status: 'authenticated' })
   // Owner pages now load the proposals section.
-  server.use(http.get('/api/v1/orders/1/proposals', () => HttpResponse.json([])))
+  server.use(
+    http.get('/api/v1/orders/1/proposals', () => HttpResponse.json([])),
+    http.get('/api/v1/chats/my', () => HttpResponse.json([])),
+  )
 })
 
 afterEach(() => {
@@ -362,9 +380,10 @@ test('accept conflict explains the error and refetches the proposals', async () 
   await vi.waitFor(() => expect(fetches).toBeGreaterThanOrEqual(2))
 })
 
-test('executor of an assigned order sees the accepted status and the chat link', async () => {
+test('executor of an assigned order sees the accepted status and the concrete chat link', async () => {
   serveOrder({ ...order, customer_id: 99, status: 'assigned', accepted_proposal_id: 30 })
   serveMyProposals(() => [{ ...myPendingProposal, status: 'accepted' }])
+  server.use(http.get('/api/v1/chats/my', () => HttpResponse.json([chatFor(1, 77)])))
   setRoleMode('executor')
 
   renderOrder()
@@ -373,6 +392,22 @@ test('executor of an assigned order sees the accepted status and the chat link',
 
   expect(await screen.findByText('Ваш отклик')).toBeInTheDocument()
   expect(screen.getByText('Принят')).toBeInTheDocument()
+  await vi.waitFor(() =>
+    expect(screen.getByRole('link', { name: 'Перейти в чат' })).toHaveAttribute(
+      'href',
+      '/chats/77',
+    ),
+  )
+})
+
+test('the chat link falls back to the chats list when no active chat is found', async () => {
+  serveOrder({ ...order, customer_id: 99, status: 'assigned', accepted_proposal_id: 30 })
+  serveMyProposals(() => [{ ...myPendingProposal, status: 'accepted' }])
+  setRoleMode('executor')
+
+  renderOrder()
+
+  await screen.findByText('Ваш отклик')
   expect(screen.getByRole('link', { name: 'Перейти в чат' })).toHaveAttribute('href', '/chats')
 })
 
@@ -419,14 +454,22 @@ test('closed order shows closed badge and dates', async () => {
   expect(screen.queryByRole('button', { name: 'Закрыть заказ' })).not.toBeInTheDocument()
 })
 
-test('closing the order asks for confirmation and calls the api', async () => {
+test('closing the order asks for confirmation, sends the reason and calls the api', async () => {
   let current = order
   let posted = 0
+  let sentReason: string | null | undefined
   server.use(
     http.get('/api/v1/orders/1', () => HttpResponse.json(current)),
-    http.post('/api/v1/orders/1/close', () => {
+    http.post('/api/v1/orders/1/close', async ({ request }) => {
       posted += 1
-      current = { ...order, status: 'closed', closed_at: '2026-10-31T10:00:00Z' }
+      const body = (await request.json()) as { cancellation_reason: string | null }
+      sentReason = body.cancellation_reason
+      current = {
+        ...order,
+        status: 'closed',
+        closed_at: '2026-10-31T10:00:00Z',
+        cancellation_reason: body.cancellation_reason,
+      }
       return HttpResponse.json(current)
     }),
   )
@@ -437,15 +480,169 @@ test('closing the order asks for confirmation and calls the api', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Закрыть заказ' }))
 
   const dialog = screen.getByRole('dialog')
-  expect(within(dialog).getByText('Заказ будет закрыт. Продолжить?')).toBeInTheDocument()
+  expect(
+    within(dialog).getByText(
+      'Все чаты этого заказа закроются, а отклики без решения будут отклонены.',
+    ),
+  ).toBeInTheDocument()
+  await userEvent.type(
+    within(dialog).getByLabelText('Причина отмены (необязательно)'),
+    'Передумал',
+  )
 
   await userEvent.click(within(dialog).getByRole('button', { name: 'Закрыть заказ' }))
 
   expect(posted).toBe(1)
+  expect(sentReason).toBe('Передумал')
   expect(await screen.findByText('Заказ закрыт')).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(await screen.findByText('31 окт')).toBeInTheDocument()
+  expect(await screen.findByText('Передумал')).toBeInTheDocument()
+  expect(screen.getByText('Причина отмены')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Редактировать' })).not.toBeInTheDocument()
+})
+
+test('owner of a completed order sees the completed card and can close it', async () => {
+  let current: Order = {
+    ...order,
+    status: 'completed',
+    executor_confirmed_at: '2026-11-01T10:00:00Z',
+  }
+  server.use(
+    http.get('/api/v1/orders/1', () => HttpResponse.json(current)),
+    http.post('/api/v1/orders/1/close', async ({ request }) => {
+      const body = (await request.json()) as { cancellation_reason: string | null }
+      current = {
+        ...current,
+        status: 'closed',
+        closed_at: '2026-11-02T10:00:00Z',
+        cancellation_reason: body.cancellation_reason,
+      }
+      return HttpResponse.json(current)
+    }),
+  )
+
+  renderOrder()
+
+  expect(await screen.findByText('Работа завершена')).toBeInTheDocument()
+  expect(screen.getByText(/Исполнитель подтвердил завершение работы/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Редактировать' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Удалить' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Перейти в чат' })).toHaveAttribute('href', '/chats')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Закрыть заказ' }))
+  const dialog = screen.getByRole('dialog')
+  await userEvent.type(
+    within(dialog).getByLabelText('Причина отмены (необязательно)'),
+    'Спасибо',
+  )
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Закрыть заказ' }))
+
+  expect(await screen.findByText('Заказ закрыт')).toBeInTheDocument()
+  expect(await screen.findByText('Спасибо')).toBeInTheDocument()
+})
+
+test('completed order without executor confirmation hides close but keeps delete', async () => {
+  serveOrder({ ...order, status: 'completed', executor_confirmed_at: null })
+
+  renderOrder()
+
+  expect(await screen.findByText('Работа завершена')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Закрыть заказ' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Удалить' })).toBeInTheDocument()
+})
+
+test('executor of a completed order sees the confirmation and no confirm button', async () => {
+  serveOrder({
+    ...order,
+    customer_id: 99,
+    status: 'completed',
+    executor_confirmed_at: '2026-11-01T10:00:00Z',
+    accepted_proposal_id: 30,
+  })
+  serveMyProposals(() => [{ ...myPendingProposal, status: 'accepted' }])
+  server.use(http.get('/api/v1/chats/my', () => HttpResponse.json([chatFor(1, 77)])))
+  setRoleMode('executor')
+
+  renderOrder()
+
+  expect(await screen.findByText('Работа завершена')).toBeInTheDocument()
+  expect(await screen.findByText(/Вы подтвердили завершение работы/)).toBeInTheDocument()
+  expect(await screen.findByText('Ваш отклик')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Завершить работу' })).not.toBeInTheDocument()
+  await vi.waitFor(() =>
+    expect(screen.getByRole('link', { name: 'Перейти в чат' })).toHaveAttribute(
+      'href',
+      '/chats/77',
+    ),
+  )
+})
+
+test('rejected executor of an assigned order does not see the confirm action', async () => {
+  serveOrder({ ...order, customer_id: 99, status: 'assigned', accepted_proposal_id: 30 })
+  serveMyProposals(() => [{ ...myPendingProposal, status: 'rejected' }])
+  setRoleMode('executor')
+
+  renderOrder()
+
+  expect(await screen.findByText('Ваш отклик')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Завершить работу' })).not.toBeInTheDocument()
+})
+
+test('accepted executor confirms completion of an assigned order', async () => {
+  let current: Order = {
+    ...order,
+    customer_id: 99,
+    status: 'assigned',
+    accepted_proposal_id: 30,
+  }
+  let confirmed = 0
+  serveMyProposals(() => [{ ...myPendingProposal, status: 'accepted' }])
+  server.use(
+    http.get('/api/v1/orders/1', () => HttpResponse.json(current)),
+    http.post('/api/v1/orders/1/confirm', () => {
+      confirmed += 1
+      current = { ...current, status: 'completed', executor_confirmed_at: '2026-11-01T10:00:00Z' }
+      return HttpResponse.json(current)
+    }),
+  )
+  setRoleMode('executor')
+
+  renderOrder()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Завершить работу' }))
+
+  expect(confirmed).toBe(1)
+  expect(
+    await screen.findByText(/Вы подтвердили завершение работы/),
+  ).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Завершить работу' })).not.toBeInTheDocument()
+})
+
+test('confirm error is shown to the executor', async () => {
+  serveOrder({ ...order, customer_id: 99, status: 'assigned', accepted_proposal_id: 30 })
+  serveMyProposals(() => [{ ...myPendingProposal, status: 'accepted' }])
+  server.use(
+    http.post('/api/v1/orders/1/confirm', () =>
+      HttpResponse.json(
+        {
+          detail: 'Завершение уже подтверждено исполнителем',
+          error_code: 'order_already_confirmed',
+        },
+        { status: 409 },
+      ),
+    ),
+  )
+  setRoleMode('executor')
+
+  renderOrder()
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Завершить работу' }))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Завершение уже подтверждено исполнителем',
+  )
+  expect(screen.getByRole('button', { name: 'Завершить работу' })).toBeInTheDocument()
 })
 
 test('deleting the order asks for confirmation and navigates to my orders', async () => {

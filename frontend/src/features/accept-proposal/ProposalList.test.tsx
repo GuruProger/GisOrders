@@ -52,6 +52,7 @@ function renderList(onAccepted = vi.fn()) {
           }
         />
         <Route path="/chats" element={<p>Чаты</p>} />
+        <Route path="/chats/:id" element={<p>Чат</p>} />
       </Routes>
     </TestProviders>,
   )
@@ -62,6 +63,7 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 beforeEach(() => {
   server.use(
     http.get('/api/v1/users/2', () => HttpResponse.json({ id: 2, username: 'Иван' })),
+    http.get('/api/v1/chats/my', () => HttpResponse.json([])),
   )
 })
 
@@ -97,6 +99,42 @@ test('accept asks for confirmation and warns that others will be rejected', asyn
   await vi.waitFor(() => expect(onAccepted).toHaveBeenCalledTimes(1))
   expect(accepted).toBe(1)
   expect(await screen.findByText('Чаты')).toBeInTheDocument()
+})
+
+test('accepting opens the order chat directly when it exists', async () => {
+  const onAccepted = vi.fn()
+  server.use(
+    http.post('/api/v1/orders/1/proposals/5/accept', () =>
+      HttpResponse.json({ ...pendingProposal, status: 'accepted' }),
+    ),
+    http.get('/api/v1/chats/my', () =>
+      HttpResponse.json([
+        {
+          id: 77,
+          order_id: 1,
+          customer_id: 3,
+          executor_id: 2,
+          proposal_id: 5,
+          is_active: true,
+          created_at: '2026-10-30T12:00:00Z',
+          updated_at: '2026-10-30T12:05:00Z',
+          last_message: null,
+          unread_count: 0,
+        },
+      ]),
+    ),
+  )
+
+  renderList(onAccepted)
+
+  await screen.findByText('Иван')
+  await userEvent.click(screen.getByRole('button', { name: 'Принять' }))
+  await userEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Принять и открыть чат' }),
+  )
+
+  expect(await screen.findByText('Чат')).toBeInTheDocument()
+  expect(onAccepted).toHaveBeenCalledTimes(1)
 })
 
 test('conflict error is explained', async () => {

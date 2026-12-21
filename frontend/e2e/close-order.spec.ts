@@ -46,8 +46,8 @@ test('customer closes their own order through the UI', async ({
     await page.reload()
     await page.waitForLoadState('networkidle')
 
-    // Кнопка «Закрыть заказ» рендерится только для открытых заказов;
-    // после закрытия она должна исчезнуть со страницы.
+    // Кнопка «Закрыть заказ» рендерится только для открытых и завершённых
+    // заказов; после закрытия она должна исчезнуть со страницы.
     await expect(
       page.getByRole('button', { name: 'Закрыть заказ' }).first()
     ).toBeHidden()

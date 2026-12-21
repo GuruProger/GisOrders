@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router'
-import { fetchChats } from '@/api/chats'
 import { useToast } from '@/app/providers'
+import { resolveChatPath } from '@/features/chat/resolve-chat'
 
 /** How long the "go to chat" toast stays visible after a proposal is sent. */
 export const PROPOSAL_CREATED_TOAST_MS = 8_000
@@ -19,12 +19,7 @@ export function useProposalCreatedToast() {
       action: {
         label: 'Перейти в чат',
         onClick: () => {
-          void fetchChats()
-            .then((chats) => {
-              const chat = chats.find((item) => item.order_id === orderId)
-              navigate(chat ? `/chats/${chat.id}` : '/chats')
-            })
-            .catch(() => navigate('/chats'))
+          void resolveChatPath(orderId).then((path) => navigate(path))
         },
       },
     })

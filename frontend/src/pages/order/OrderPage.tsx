@@ -7,6 +7,7 @@ import { fetchMyProposals, fetchOrderProposals, withdrawProposal } from '@/api/p
 import { qk } from '@/api/queryKeys'
 import type { Order } from '@/api/types'
 import { ProposalList } from '@/features/accept-proposal/ProposalList'
+import { CHATS_FALLBACK_PATH, useOrderChatPath } from '@/features/chat/resolve-chat'
 import { ProposalForm } from '@/features/create-proposal/ProposalForm'
 import { useProposalCreatedToast } from '@/features/create-proposal/useProposalCreatedToast'
 import { useToast } from '@/app/providers'
@@ -21,6 +22,7 @@ import { Card } from '@/shared/ui/Card'
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { Skeleton } from '@/shared/ui/Skeleton'
+import { Textarea } from '@/shared/ui/Textarea'
 import { MapView } from '@/widgets/map/MapView'
 import { buildMarkers } from '@/widgets/map/markers'
 import { PhotoGallery } from './PhotoGallery'
@@ -57,6 +59,18 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** Link to the order conversation; falls back to the chats list until resolved. */
+function ChatLink({ to }: { to: string }) {
+  return (
+    <Link
+      to={to}
+      className="inline-flex min-h-11 items-center text-sm font-medium text-moss-600 underline decoration-moss-600/40 underline-offset-2 hover:decoration-moss-600 focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:outline-none"
+    >
+      Перейти в чат
+    </Link>
+  )
+}
+
 /** Order details with status-aware actions for the owner and executors. */
 export function OrderPage() {
   const { id: rawId } = useParams()
@@ -69,6 +83,7 @@ export function OrderPage() {
   const user = useSession((state) => state.user)
   const [mode, setMode] = useRoleMode()
   const [dialog, setDialog] = useState<DialogKind>(null)
+  const [closeReason, setCloseReason] = useState('')
 
   const query = useQuery({
     queryKey: qk.orders.detail(id),
@@ -88,9 +103,10 @@ export function OrderPage() {
   const canRespond = !canManage && order?.status === 'open'
 
   const close = useMutation({
-    mutationFn: () => closeOrder(id),
+    mutationFn: () => closeOrder(id, closeReason.trim() || undefined),
     onSuccess: () => {
       setDialog(null)
+      setCloseReason('')
       void queryClient.invalidateQueries({ queryKey: qk.orders.all })
       toast.show('Заказ закрыт')
     },
@@ -118,9 +134,15 @@ export function OrderPage() {
   })
 
   // Only a non-owner, non-admin executor needs the proposals list; owners,
-  // administrators and customer-mode visitors never fetch it (ruling P28). Assigned orders need it
-  // too, to show the executor whether their own proposal was accepted.
-  const needsMyProposal = !canManage && (order?.status === 'open' || order?.status === 'assigned')
+  // administrators and customer-mode visitors never fetch it (ruling P28).
+  // Assigned and completed orders need it too: the executor must see whether
+  // their own proposal was accepted, whether completion is confirmed and
+  // where the chat is.
+  const needsMyProposal =
+    !canManage &&
+    (order?.status === 'open' ||
+      order?.status === 'assigned' ||
+      order?.status === 'completed')
   const mineQuery = useQuery({
     queryKey: qk.proposals.mine(),
     queryFn: fetchMyProposals,
@@ -139,6 +161,13 @@ export function OrderPage() {
       mineQuery.data?.find((proposal) => proposal.order_id === id) ?? null,
     [mineQuery.data, id],
   )
+
+  // Resolve the concrete `/chats/:id` only when the chat link is on screen.
+  const showsChatLink =
+    order !== null &&
+    (order.status === 'assigned' || order.status === 'completed') &&
+    (isOwner || myProposal?.status === 'accepted')
+  const chatPath = useOrderChatPath(id, validId && showsChatLink)
 
   const withdraw = useMutation({
     mutationFn: (proposalId: number) => withdrawProposal(proposalId),
@@ -215,6 +244,9 @@ export function OrderPage() {
           {order.status === 'closed' && order.closed_at && (
             <InfoRow label="Закрыт" value={formatShortDate(order.closed_at)} />
           )}
+          {order.cancellation_reason && (
+            <InfoRow label="Причина отмены" value={order.cancellation_reason} />
+          )}
         </dl>
       </Card>
 
@@ -235,23 +267,39 @@ export function OrderPage() {
           {order.executor_confirmed_at && (
             <p className="text-sm text-muted-strong">
               Исполнитель подтвердил завершение работы
-              {order.executor_confirmed_at && (
-                <span> · {formatShortDate(order.executor_confirmed_at)}</span>
-              )}
+              <span> · {formatShortDate(order.executor_confirmed_at)}</span>
             </p>
           )}
           {(isOwner || myProposal?.status === 'accepted') && (
-            <Link
-              to="/chats"
-              className="inline-flex min-h-11 items-center text-sm font-medium text-moss-600 hover:underline focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:outline-none"
-            >
-              Перейти в чат
-            </Link>
+            <ChatLink to={chatPath ?? CHATS_FALLBACK_PATH} />
           )}
         </Card>
       )}
 
-      {order.status === 'assigned' &&
+      {order.status === 'completed' && (
+        <Card className="flex flex-col gap-2 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="font-semibold text-forest-900">Работа завершена</p>
+            <Badge status={order.status} />
+          </div>
+          <p className="text-sm text-muted-strong">
+            Исполнитель подтвердил завершение работы
+            {order.executor_confirmed_at && (
+              <span> · {formatShortDate(order.executor_confirmed_at)}</span>
+            )}
+          </p>
+          {isOwner && (
+            <p className="text-sm text-muted-strong">
+              Проверьте результат и закройте заказ, чтобы завершить его в сервисе.
+            </p>
+          )}
+          {(isOwner || myProposal?.status === 'accepted') && (
+            <ChatLink to={chatPath ?? CHATS_FALLBACK_PATH} />
+          )}
+        </Card>
+      )}
+
+      {(order.status === 'assigned' || order.status === 'completed') &&
         !isOwner &&
         mode === 'executor' &&
         myProposal && (
@@ -271,15 +319,33 @@ export function OrderPage() {
                 Заказчик выбрал другого исполнителя. Найдите новый заказ в ленте.
               </p>
             )}
-            {!order.executor_confirmed_at && (
-              <Button
-                onClick={() => confirm.mutate()}
-                disabled={confirm.isPending}
-                variant="secondary"
-                className="self-start"
-              >
-                Завершить работу
-              </Button>
+            {myProposal.status === 'accepted' &&
+              order.status === 'assigned' &&
+              !order.executor_confirmed_at && (
+                <div className="flex flex-col gap-2">
+                  <Button
+                    onClick={() => confirm.mutate()}
+                    disabled={confirm.isPending}
+                    variant="secondary"
+                    className="self-start"
+                  >
+                    Завершить работу
+                  </Button>
+                  {confirm.isError && (
+                    <p role="alert" className="text-sm text-terracotta-600">
+                      {errorMessage(confirm.error)}
+                    </p>
+                  )}
+                </div>
+              )}
+            {myProposal.status === 'accepted' && order.status === 'completed' && (
+              <p className="text-sm text-muted-strong">
+                Вы подтвердили завершение работы
+                {order.executor_confirmed_at && (
+                  <span> · {formatShortDate(order.executor_confirmed_at)}</span>
+                )}
+                . Заказ ждёт закрытия заказчиком.
+              </p>
             )}
           </Card>
         )}
@@ -336,17 +402,38 @@ export function OrderPage() {
         </section>
       )}
 
-      {canManage && order.status === 'open' && (
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => navigate(`/orders/${order.id}/edit`)}>
-            Редактировать
-          </Button>
-          <Button onClick={() => setDialog('close')}>Закрыть заказ</Button>
-          <Button variant="danger" onClick={() => setDialog('delete')}>
-            Удалить
-          </Button>
-        </div>
-      )}
+      {canManage &&
+        (order.status === 'open' ||
+          order.status === 'completed' ||
+          (order.status === 'assigned' && user?.is_admin === true)) && (
+          <div className="flex flex-wrap gap-2">
+            {order.status === 'open' && (
+              <Button
+                variant="secondary"
+                onClick={() => navigate(`/orders/${order.id}/edit`)}
+              >
+                Редактировать
+              </Button>
+            )}
+            {(order.status === 'open' ||
+              (order.status === 'completed' &&
+                (order.executor_confirmed_at !== null || user?.is_admin === true)) ||
+              (order.status === 'assigned' && user?.is_admin === true)) && (
+              <Button
+                onClick={() => {
+                  close.reset()
+                  setCloseReason('')
+                  setDialog('close')
+                }}
+              >
+                Закрыть заказ
+              </Button>
+            )}
+            <Button variant="danger" onClick={() => setDialog('delete')}>
+              Удалить
+            </Button>
+          </div>
+        )}
 
       {canRespond && (
         <Card className="flex flex-col gap-3 p-4">
@@ -432,7 +519,12 @@ export function OrderPage() {
       <ConfirmDialog
         open={dialog === 'close'}
         title="Закрыть заказ?"
-        description="Заказ будет закрыт. Продолжить?"
+        description={
+          <div className="flex flex-col gap-2">
+            <p>Заказ «{order.title}» будет закрыт.</p>
+            <p>Все чаты этого заказа закроются, а отклики без решения будут отклонены.</p>
+          </div>
+        }
         confirmLabel="Закрыть заказ"
         pending={close.isPending}
         error={errorMessage(close.error)}
@@ -440,9 +532,21 @@ export function OrderPage() {
         onCancel={() => {
           if (close.isPending) return
           setDialog(null)
+          setCloseReason('')
           close.reset()
         }}
-      />
+      >
+        <label className="flex flex-col gap-1 text-sm font-medium text-forest-900">
+          Причина отмены (необязательно)
+          <Textarea
+            value={closeReason}
+            onChange={(event) => setCloseReason(event.target.value)}
+            maxLength={500}
+            rows={2}
+            placeholder="Например, передумал или нашёл другого исполнителя"
+          />
+        </label>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={dialog === 'delete'}

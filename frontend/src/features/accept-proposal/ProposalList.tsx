@@ -6,6 +6,7 @@ import { acceptProposal } from '@/api/proposals'
 import { qk } from '@/api/queryKeys'
 import type { Order, Proposal } from '@/api/types'
 import { fetchUser } from '@/api/users'
+import { resolveChatPath } from '@/features/chat/resolve-chat'
 import { formatMoney, formatShortDate } from '@/shared/lib/format'
 import { Badge } from '@/shared/ui/Badge'
 import { Button } from '@/shared/ui/Button'
@@ -15,7 +16,7 @@ import { AcceptProposalDialog } from './AcceptProposalDialog'
 export interface ProposalListProps {
   order: Order
   proposals: Proposal[]
-  /** Called after a successful accept, before navigating to the chats. */
+  /** Called after a successful accept, before navigating to the order chat. */
   onAccepted(): void
 }
 
@@ -57,9 +58,9 @@ export function ProposalList({ order, proposals, onAccepted }: ProposalListProps
         queryClient.invalidateQueries({ queryKey: qk.proposals.forOrder(order.id) }),
       ])
       onAccepted()
-      // The chat list is the immediate destination; the chat itself is opened
-      // from the row the accept action just created.
-      navigate('/chats')
+      // The accepted proposal's chat already exists; open it directly instead
+      // of dropping the owner on the chats list.
+      navigate(await resolveChatPath(order.id))
     },
     onError: () => {
       // The order or proposal changed elsewhere: refresh both to show the truth.

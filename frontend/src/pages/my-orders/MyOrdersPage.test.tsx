@@ -48,6 +48,14 @@ const closedOrder = {
   closed_at: '2026-10-20T10:00:00Z',
   proposals_count: 0,
 }
+const completedOrder = {
+  ...baseOrder,
+  id: 5,
+  title: 'Завершённый заказ',
+  status: 'completed' as const,
+  executor_confirmed_at: '2026-10-21T10:00:00Z',
+  proposals_count: 0,
+}
 
 function proposalFor(order: Order, status: Proposal['status'], id: number): Proposal & { order: Order } {
   return {
@@ -88,7 +96,7 @@ afterAll(() => server.close())
 test('customer orders are grouped by status with proposal counters', async () => {
   server.use(
     http.get('/api/v1/orders/my', () =>
-      HttpResponse.json([openOrder, freshOrder, assignedOrder, closedOrder]),
+      HttpResponse.json([openOrder, freshOrder, assignedOrder, completedOrder, closedOrder]),
     ),
   )
 
@@ -97,7 +105,10 @@ test('customer orders are grouped by status with proposal counters', async () =>
   expect(await screen.findByText('Открытый заказ')).toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 2, name: 'Открытые' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 2, name: 'В работе' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 2, name: 'Ожидают закрытия' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 2, name: 'Закрытые' })).toBeInTheDocument()
+  expect(screen.getByText('Завершённый заказ')).toBeInTheDocument()
+  expect(screen.getByText('2 заказа')).toBeInTheDocument()
   expect(screen.getByText('2 отклика')).toBeInTheDocument()
   expect(screen.getByText('Пока нет откликов')).toBeInTheDocument()
   // A zero pending count on a non-open order must not read as a fresh order.
@@ -119,6 +130,7 @@ test('executor mode shows accepted works grouped into in-progress and finished',
     http.get('/api/v1/orders/proposals/my', () =>
       HttpResponse.json([
         proposalFor(assignedOrder, 'accepted', 11),
+        proposalFor(completedOrder, 'accepted', 14),
         proposalFor(closedOrder, 'accepted', 12),
         proposalFor(openOrder, 'pending', 13),
       ]),
@@ -128,11 +140,29 @@ test('executor mode shows accepted works grouped into in-progress and finished',
   renderPage()
 
   expect(await screen.findByText('Заказ в работе')).toBeInTheDocument()
+  expect(screen.getByText('Завершённый заказ')).toBeInTheDocument()
   expect(screen.getByText('Закрытый заказ')).toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 2, name: 'В работе' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 2, name: 'Ожидают закрытия' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 2, name: 'Завершённые' })).toBeInTheDocument()
+  // Each work group has one item and uses the work plural, not «заказ».
+  expect(screen.getAllByText('1 работа')).toHaveLength(3)
+  expect(screen.queryByText('1 заказ')).not.toBeInTheDocument()
   expect(screen.queryByText('Открытый заказ')).not.toBeInTheDocument()
-  expect(screen.getAllByText('2 800 ₽')).toHaveLength(2)
+  expect(screen.getAllByText('2 800 ₽')).toHaveLength(3)
+})
+
+test('executor works keep the work plural forms for five items', async () => {
+  setRoleMode('executor')
+  const works = [1, 2, 3, 4, 5].map((n) =>
+    proposalFor({ ...assignedOrder, id: 100 + n, title: `Работа ${n}` }, 'accepted', 100 + n),
+  )
+  server.use(http.get('/api/v1/orders/proposals/my', () => HttpResponse.json(works)))
+
+  renderPage()
+
+  expect(await screen.findByText('5 работ')).toBeInTheDocument()
+  expect(screen.queryByText('5 заказов')).not.toBeInTheDocument()
 })
 
 test('executor without accepted works sees a hint', async () => {

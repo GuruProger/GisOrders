@@ -6,6 +6,7 @@ import type { ProposalWithOrder } from '@/api/proposals'
 import { fetchMyProposals, withdrawProposal } from '@/api/proposals'
 import { qk } from '@/api/queryKeys'
 import { useToast } from '@/app/providers'
+import { CHATS_FALLBACK_PATH, useOrderChatPath } from '@/features/chat/resolve-chat'
 import { formatMoney, formatShortDate } from '@/shared/lib/format'
 import { useDocumentTitle } from '@/shared/lib/use-document-title'
 import { Badge } from '@/shared/ui/Badge'
@@ -26,6 +27,8 @@ function ProposalCard({
   proposal: ProposalWithOrder
   onWithdraw: () => void
 }) {
+  const chatPath = useOrderChatPath(proposal.order_id, proposal.status === 'accepted')
+
   return (
     <li>
       <Card className="p-4">
@@ -34,7 +37,7 @@ function ProposalCard({
             <h3 className="text-base font-semibold text-forest-900 tabular-nums">
               <Link
                 to={`/orders/${proposal.order_id}`}
-                className="hover:underline focus-visible:underline focus-visible:outline-none"
+                className="rounded-sm text-moss-600 underline decoration-moss-600/40 underline-offset-2 hover:decoration-moss-600 focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:outline-none"
               >
                 {proposal.order?.title}
               </Link>
@@ -61,8 +64,8 @@ function ProposalCard({
             )}
             {proposal.status === 'accepted' && (
               <Link
-                to="/chats"
-                className="inline-flex min-h-11 items-center text-sm font-medium text-moss-600 hover:underline focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:outline-none"
+                to={chatPath ?? CHATS_FALLBACK_PATH}
+                className="inline-flex min-h-11 items-center text-sm font-medium text-moss-600 underline decoration-moss-600/40 underline-offset-2 hover:decoration-moss-600 focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:outline-none"
               >
                 Перейти в чат
               </Link>

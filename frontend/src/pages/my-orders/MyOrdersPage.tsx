@@ -16,17 +16,23 @@ import { Skeleton } from '@/shared/ui/Skeleton'
 
 const PROPOSAL_FORMS: [string, string, string] = ['отклик', 'отклика', 'откликов']
 const ORDER_FORMS: [string, string, string] = ['заказ', 'заказа', 'заказов']
+const WORK_FORMS: [string, string, string] = ['работа', 'работы', 'работ']
 
 const ORDER_GROUPS: Array<{ status: OrderStatus; title: string }> = [
   { status: 'open', title: 'Открытые' },
   { status: 'assigned', title: 'В работе' },
+  { status: 'completed', title: 'Ожидают закрытия' },
   { status: 'closed', title: 'Закрытые' },
 ]
 
 const WORK_GROUPS: Array<{ status: OrderStatus; title: string }> = [
   { status: 'assigned', title: 'В работе' },
+  { status: 'completed', title: 'Ожидают закрытия' },
   { status: 'closed', title: 'Завершённые' },
 ]
+
+const TITLE_LINK_CLASS =
+  'rounded-sm text-moss-600 underline decoration-moss-600/40 underline-offset-2 hover:decoration-moss-600 focus-visible:ring-2 focus-visible:ring-leaf-500 focus-visible:outline-none'
 
 function OrderSummary({ order }: { order: Order }) {
   return (
@@ -35,10 +41,7 @@ function OrderSummary({ order }: { order: Order }) {
         <div className="flex flex-col gap-2">
           <div className="flex items-start justify-between gap-3">
             <h3 className="text-base font-semibold text-forest-900 tabular-nums">
-              <Link
-                to={`/orders/${order.id}`}
-                className="hover:underline focus-visible:underline focus-visible:outline-none"
-              >
+              <Link to={`/orders/${order.id}`} className={TITLE_LINK_CLASS}>
                 {order.title}
               </Link>
             </h3>
@@ -82,10 +85,7 @@ function WorkSummary({ proposal }: { proposal: ProposalWithOrder }) {
         <div className="flex flex-col gap-2">
           <div className="flex items-start justify-between gap-3">
             <h3 className="text-base font-semibold text-forest-900 tabular-nums">
-              <Link
-                to={`/orders/${proposal.order_id}`}
-                className="hover:underline focus-visible:underline focus-visible:outline-none"
-              >
+              <Link to={`/orders/${proposal.order_id}`} className={TITLE_LINK_CLASS}>
                 {order?.title ?? `Заказ #${proposal.order_id}`}
               </Link>
             </h3>
@@ -110,12 +110,20 @@ function WorkSummary({ proposal }: { proposal: ProposalWithOrder }) {
   )
 }
 
-function GroupHeading({ title, count }: { title: string; count: number }) {
+function GroupHeading({
+  title,
+  count,
+  forms,
+}: {
+  title: string
+  count: number
+  forms: [string, string, string]
+}) {
   return (
     <div className="flex items-baseline justify-between gap-2">
       <h2 className="text-lg font-semibold text-forest-900">{title}</h2>
       <span className="text-sm text-muted-strong tabular-nums">
-        {count} {plural(count, ORDER_FORMS)}
+        {count} {plural(count, forms)}
       </span>
     </div>
   )
@@ -211,7 +219,7 @@ export function MyOrdersPage() {
           if (group.length === 0) return null
           return (
             <section key={status} className="flex flex-col gap-2" aria-label={title}>
-              <GroupHeading title={title} count={group.length} />
+              <GroupHeading title={title} count={group.length} forms={ORDER_FORMS} />
               <ul className="grid gap-3 sm:grid-cols-2">
                 {group.map((order) => (
                   <OrderSummary key={order.id} order={order} />
@@ -239,7 +247,7 @@ export function MyOrdersPage() {
           if (group.length === 0) return null
           return (
             <section key={status} className="flex flex-col gap-2" aria-label={title}>
-              <GroupHeading title={title} count={group.length} />
+              <GroupHeading title={title} count={group.length} forms={WORK_FORMS} />
               <ul className="grid gap-3 sm:grid-cols-2">
                 {group.map((proposal) => (
                   <WorkSummary key={proposal.id} proposal={proposal} />
