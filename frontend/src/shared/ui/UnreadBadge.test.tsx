@@ -11,6 +11,7 @@ test('renders the count with an accessible Russian name', () => {
   render(<UnreadBadge count={4} />)
 
   expect(screen.getByLabelText('4 непрочитанных')).toHaveTextContent('4')
+  expect(screen.getByRole('status', { name: '4 непрочитанных' })).toHaveTextContent('4')
 })
 
 test('uses the singular form for one unread message', () => {

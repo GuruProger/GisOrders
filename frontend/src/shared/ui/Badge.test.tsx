@@ -5,6 +5,7 @@ test('maps backend statuses to Russian labels', () => {
   const cases = [
     ['open', 'Открыт'],
     ['assigned', 'В работе'],
+    ['completed', 'Завершён'],
     ['closed', 'Закрыт'],
     ['accepted', 'Принят'],
     ['pending', 'Ожидает'],
@@ -16,4 +17,16 @@ test('maps backend statuses to Russian labels', () => {
     expect(screen.getByText(label)).toBeInTheDocument()
     unmount()
   }
+})
+
+test('visually distinguishes work from pending and completed from accepted', () => {
+  const classFor = (variant: 'work' | 'pending' | 'completed' | 'accepted'): string => {
+    const { container, unmount } = render(<Badge variant={variant} />)
+    const className = container.firstElementChild?.getAttribute('class') ?? ''
+    unmount()
+    return className
+  }
+
+  expect(classFor('work')).not.toBe(classFor('pending'))
+  expect(classFor('completed')).not.toBe(classFor('accepted'))
 })

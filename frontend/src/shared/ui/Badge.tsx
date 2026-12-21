@@ -21,10 +21,10 @@ const labels: Record<BadgeVariant, string> = {
 
 const variants: Record<BadgeVariant, string> = {
   open: 'bg-sage-100 text-moss-600',
-  work: 'bg-amber-500/15 text-amber-700',
-  completed: 'bg-moss-600 text-white',
+  work: 'bg-moss-600 text-white',
+  completed: 'bg-forest-900 text-white',
   closed: 'bg-line text-muted-strong',
-  accepted: 'bg-moss-600 text-white',
+  accepted: 'bg-mint-300 text-forest-900',
   pending: 'bg-amber-500/15 text-amber-700',
   rejected: 'bg-terracotta-50 text-terracotta-600',
 }

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { TestProviders } from '@/test/providers'
@@ -86,12 +86,74 @@ test('closes on escape and returns focus to the trigger', async () => {
   await userEvent.click(trigger)
 
   expect(screen.getByRole('dialog', { name: 'Фильтры' })).toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement)
 
   await userEvent.keyboard('{Escape}')
 
   expect(onClose).toHaveBeenCalledTimes(1)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(trigger).toHaveFocus()
+})
+
+test('radiogroups use roving tabindex and arrow/Home/End navigation', async () => {
+  const onApply = vi.fn()
+  render(
+    <FiltersSheet
+      open
+      value={{ ...DEFAULT_FILTERS, lat: 1, lon: 2 }}
+      total={5}
+      onApply={onApply}
+      onClose={vi.fn()}
+    />,
+    { wrapper: TestProviders },
+  )
+
+  const radiusGroup = screen.getByRole('radiogroup', { name: 'Радиус поиска' })
+  const ten = within(radiusGroup).getByRole('radio', { name: '10 км' })
+  expect(ten).toHaveAttribute('aria-checked', 'true')
+  expect(ten).toHaveAttribute('tabindex', '0')
+  expect(within(radiusGroup).getByRole('radio', { name: '25 км' })).toHaveAttribute(
+    'tabindex',
+    '-1',
+  )
+
+  ten.focus()
+  await userEvent.keyboard('{ArrowRight}')
+  const twentyFive = within(radiusGroup).getByRole('radio', { name: '25 км' })
+  expect(twentyFive).toHaveAttribute('aria-checked', 'true')
+  expect(twentyFive).toHaveFocus()
+  expect(twentyFive).toHaveAttribute('tabindex', '0')
+  expect(ten).toHaveAttribute('tabindex', '-1')
+
+  await userEvent.keyboard('{End}')
+  const fifty = within(radiusGroup).getByRole('radio', { name: '50 км' })
+  expect(fifty).toHaveAttribute('aria-checked', 'true')
+  expect(fifty).toHaveFocus()
+
+  await userEvent.keyboard('{ArrowRight}')
+  const one = within(radiusGroup).getByRole('radio', { name: '1 км' })
+  expect(one).toHaveAttribute('aria-checked', 'true')
+  expect(one).toHaveFocus()
+
+  await userEvent.keyboard('{ArrowLeft}')
+  expect(fifty).toHaveAttribute('aria-checked', 'true')
+  expect(fifty).toHaveFocus()
+
+  await userEvent.keyboard('{Home}')
+  expect(one).toHaveFocus()
+
+  const treeGroup = screen.getByRole('radiogroup', { name: 'Порода' })
+  expect(within(treeGroup).getByRole('radio', { name: 'Любая' })).toHaveAttribute(
+    'tabindex',
+    '0',
+  )
+  expect(within(treeGroup).getByRole('radio', { name: 'сосна' })).toHaveAttribute(
+    'tabindex',
+    '-1',
+  )
+
+  await userEvent.click(screen.getByRole('button', { name: 'Показать 5' }))
+  expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ radiusKm: 1 }))
 })
 
 test('geolocation updates the working point that is then applied', async () => {

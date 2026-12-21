@@ -12,10 +12,13 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
-  primary: 'bg-moss-600 text-white hover:bg-leaf-500',
-  secondary: 'bg-sage-100 text-moss-600',
-  ghost: 'border border-line text-moss-600',
-  danger: 'bg-terracotta-50 text-terracotta-600',
+  primary: 'bg-moss-600 text-white hover:bg-forest-800 active:bg-forest-900',
+  secondary:
+    'bg-sage-100 text-moss-600 hover:bg-moss-600/10 active:bg-moss-600/15',
+  ghost:
+    'border border-line text-moss-600 hover:border-moss-600 hover:bg-sage-100 active:bg-sage-100/80',
+  danger:
+    'bg-terracotta-50 text-terracotta-600 hover:bg-terracotta-600 hover:text-white active:bg-terracotta-600/90',
 }
 
 const sizeClasses: Record<ButtonSize, string> = {

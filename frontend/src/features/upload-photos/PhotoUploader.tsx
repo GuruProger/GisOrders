@@ -58,6 +58,7 @@ export function PhotoUploader({
   const [items, setItems] = useState<PhotoItem[]>([])
   const [rejection, setRejection] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
+  const [focused, setFocused] = useState(false)
   // Synchronous mirror of the parent value: two uploads can resolve before
   // React commits the first update, and reading a render snapshot would drop
   // one of them. Every change goes through `commitPhotos`.
@@ -187,6 +188,7 @@ export function PhotoUploader({
         className={cn(
           'flex min-h-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line bg-sage-50 px-4 py-4 text-center text-sm text-muted-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500',
           dragOver && 'border-leaf-500 bg-sage-100',
+          focused && 'ring-2 ring-leaf-500',
           disabled && 'cursor-not-allowed opacity-60',
         )}
       >
@@ -198,9 +200,10 @@ export function PhotoUploader({
         type="file"
         accept="image/*"
         multiple
-        capture="environment"
         className="sr-only"
         disabled={disabled}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onChange={(event) => {
           addFiles(Array.from(event.target.files ?? []))
           event.target.value = ''
@@ -227,7 +230,7 @@ export function PhotoUploader({
                 aria-label={`Удалить фотографию ${index + 1}`}
                 onClick={() => removePhoto(url)}
                 disabled={disabled}
-                className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-forest-900 shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
+                className="absolute right-1 top-1 flex size-11 min-h-11 min-w-11 items-center justify-center rounded-full bg-white/90 text-forest-900 shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
               >
                 ×
               </button>
@@ -265,7 +268,7 @@ export function PhotoUploader({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="min-h-9 px-2 py-0 text-xs"
+                    className="min-h-11 min-w-11 px-2 py-0 text-xs"
                     onClick={() => upload(item)}
                   >
                     Повторить
@@ -277,7 +280,7 @@ export function PhotoUploader({
                 aria-label={`Убрать ${item.file.name}`}
                 onClick={() => removeItem(item)}
                 disabled={disabled}
-                className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-forest-900 shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
+                className="absolute right-1 top-1 flex size-11 min-h-11 min-w-11 items-center justify-center rounded-full bg-white/90 text-forest-900 shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-leaf-500"
               >
                 ×
               </button>

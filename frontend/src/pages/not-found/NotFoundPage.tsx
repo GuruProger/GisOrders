@@ -28,6 +28,7 @@ export function NotFoundPage() {
     <section className="mx-auto flex min-h-[60vh] w-full max-w-3xl items-center justify-center">
       <EmptyState
         icon={<CompassIcon />}
+        titleAs="h1"
         title="Страница не найдена"
         description="Такой страницы нет или она была перемещена."
         action={

@@ -19,7 +19,10 @@ const colors = {
   amber500: token('amber-500'),
   amber700: token('amber-700'),
   card: token('card'),
+  forest800: token('forest-800'),
+  forest900: token('forest-900'),
   line: token('line'),
+  mint300: token('mint-300'),
   moss600: token('moss-600'),
   mutedStrong: token('muted-strong'),
   sage100: token('sage-100'),
@@ -36,12 +39,12 @@ const pairs = [
     background: colors.sage100,
   },
   {
-    label: 'work badge: amber-700 on amber-500/15 over card',
+    label: 'pending badge: amber-700 on amber-500/15 over card',
     foreground: colors.amber700,
     background: compositeOver(colors.amber500, colors.card, AMBER_TINT_ALPHA),
   },
   {
-    label: 'work badge: amber-700 on amber-500/15 over surface',
+    label: 'pending badge: amber-700 on amber-500/15 over surface',
     foreground: colors.amber700,
     background: compositeOver(colors.amber500, colors.surface, AMBER_TINT_ALPHA),
   },
@@ -51,14 +54,59 @@ const pairs = [
     background: colors.line,
   },
   {
-    label: 'accepted badge: white on moss-600',
+    label: 'work badge: white on moss-600',
     foreground: colors.white,
     background: colors.moss600,
+  },
+  {
+    label: 'completed badge: white on forest-900',
+    foreground: colors.white,
+    background: colors.forest900,
+  },
+  {
+    label: 'accepted badge: forest-900 on mint-300',
+    foreground: colors.forest900,
+    background: colors.mint300,
   },
   {
     label: 'rejected badge: terracotta-600 on terracotta-50',
     foreground: colors.terracotta600,
     background: colors.terracotta50,
+  },
+  {
+    label: 'primary button: white on moss-600',
+    foreground: colors.white,
+    background: colors.moss600,
+  },
+  {
+    label: 'primary button hover: white on forest-800',
+    foreground: colors.white,
+    background: colors.forest800,
+  },
+  {
+    label: 'primary button active: white on forest-900',
+    foreground: colors.white,
+    background: colors.forest900,
+  },
+  {
+    label: 'secondary button hover: moss-600 on moss-600/10 over sage-100',
+    foreground: colors.moss600,
+    background: compositeOver(colors.moss600, colors.sage100, 0.1),
+  },
+  {
+    label: 'secondary button active: moss-600 on moss-600/15 over sage-100',
+    foreground: colors.moss600,
+    background: compositeOver(colors.moss600, colors.sage100, 0.15),
+  },
+  {
+    label: 'ghost button hover: moss-600 on sage-100',
+    foreground: colors.moss600,
+    background: colors.sage100,
+  },
+  {
+    label: 'danger button hover: white on terracotta-600',
+    foreground: colors.white,
+    background: colors.terracotta600,
   },
 ]
 
