@@ -8,7 +8,7 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
 
-FROM nginx:1.29-alpine
+FROM nginx:1.31-alpine
 # Патчи безопасности Alpine-пакетов: тег обновляется не сразу, а Trivy-гейт
 # блокирует образы с fixable CVE.
 RUN apk upgrade --no-cache
