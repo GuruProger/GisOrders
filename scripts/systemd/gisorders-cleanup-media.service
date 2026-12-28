@@ -1,0 +1,10 @@
+[Unit]
+Description=GisOrders: cleanup unused media
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Поправьте путь под фактический каталог приложения (здесь — /opt/gisorders).
+WorkingDirectory=/opt/gisorders
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml exec -T backend python scripts/cleanup_media.py --min-age-hours 24

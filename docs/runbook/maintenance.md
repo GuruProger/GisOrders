@@ -56,63 +56,29 @@ docker compose -f docker-compose.prod.yml exec -T backend \
 
 ## Расписание через systemd
 
-Юнит для очистки токенов `/etc/systemd/system/gisorders-purge-tokens.service`:
+Готовые юниты и таймеры лежат в [`scripts/systemd/`](../../scripts/systemd/):
 
-```ini
-[Unit]
-Description=GisOrders: purge expired refresh tokens
-After=docker.service
-Requires=docker.service
+- `gisorders-purge-tokens.service` + `gisorders-purge-tokens.timer` — очистка
+  истёкших refresh-токенов ежедневно в 03:40;
+- `gisorders-cleanup-media.service` + `gisorders-cleanup-media.timer` — очистка
+  неиспользуемых изображений ежедневно в 04:10.
 
-[Service]
-Type=oneshot
-WorkingDirectory=/opt/gisorders
-ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml exec -T backend python scripts/purge_refresh_tokens.py
+Скопируйте файлы в `/etc/systemd/system/` и поправьте `WorkingDirectory=` в
+`.service`-файлах под фактический каталог приложения (в шаблонах указан
+`/opt/gisorders`):
+
+```bash
+sudo cp scripts/systemd/gisorders-*.service scripts/systemd/gisorders-*.timer /etc/systemd/system/
+sudoedit /etc/systemd/system/gisorders-purge-tokens.service
+sudoedit /etc/systemd/system/gisorders-cleanup-media.service
 ```
 
-Таймер `/etc/systemd/system/gisorders-purge-tokens.timer`:
-
-```ini
-[Unit]
-Description=Daily GisOrders token purge
-
-[Timer]
-OnCalendar=*-*-* 03:40:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-Юнит для очистки медиа `/etc/systemd/system/gisorders-cleanup-media.service`:
-
-```ini
-[Unit]
-Description=GisOrders: cleanup unused media
-After=docker.service
-Requires=docker.service
-
-[Service]
-Type=oneshot
-WorkingDirectory=/opt/gisorders
-ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml exec -T backend python scripts/cleanup_media.py --min-age-hours 24
-```
-
-Таймер `/etc/systemd/system/gisorders-cleanup-media.timer`:
-
-```ini
-[Unit]
-Description=Daily GisOrders media cleanup
-
-[Timer]
-OnCalendar=*-*-* 04:10:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-Перед первым включением таймера проверьте команду с `--dry-run` вручную.
+`--dry-run` поддерживается только в `cleanup_media.py`: перед первым включением
+таймера очистки медиа выполните ручную проверку из раздела выше. У
+`purge_refresh_tokens.py` `--dry-run` нет (токены удаляются сразу), поэтому
+безопасная проверка для него — запуск
+`sudo systemctl start gisorders-purge-tokens.service` и просмотр журнала
+(`journalctl`).
 
 Активация:
 

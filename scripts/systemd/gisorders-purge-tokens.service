@@ -1,0 +1,10 @@
+[Unit]
+Description=GisOrders: purge expired refresh tokens
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Поправьте путь под фактический каталог приложения (здесь — /opt/gisorders).
+WorkingDirectory=/opt/gisorders
+ExecStart=/usr/bin/docker compose -f docker-compose.prod.yml exec -T backend python scripts/purge_refresh_tokens.py
