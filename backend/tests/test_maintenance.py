@@ -1,6 +1,9 @@
 import os
+import subprocess
+import sys
 import time
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -163,3 +166,35 @@ async def test_media_cleanup_dry_run_keeps_bookkeeping(db, tmp_path, customer):
 	assert orphan.is_file()
 	urls = (await db.execute(select(UploadedImage.url))).scalars().all()
 	assert orphan_url in urls
+
+
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.mark.parametrize(
+	"script_name",
+	["purge_refresh_tokens.py", "cleanup_media.py"],
+)
+def test_maintenance_script_imports_from_arbitrary_cwd(tmp_path, script_name):
+	"""CLI-скрипты импортируются при запуске из произвольного cwd (systemd/docker)."""
+	script_path = BACKEND_ROOT / "scripts" / script_name
+	code = (
+		"import importlib.util, sys\n"
+		"path = sys.argv[1]\n"
+		"spec = importlib.util.spec_from_file_location('script_under_test', path)\n"
+		"module = importlib.util.module_from_spec(spec)\n"
+		"spec.loader.exec_module(module)\n"
+	)
+	env = os.environ.copy()
+	env.pop("PYTHONPATH", None)
+
+	result = subprocess.run(
+		[sys.executable, "-c", code, str(script_path)],
+		cwd=tmp_path,
+		env=env,
+		capture_output=True,
+		text=True,
+		timeout=60,
+	)
+
+	assert result.returncode == 0, result.stderr
