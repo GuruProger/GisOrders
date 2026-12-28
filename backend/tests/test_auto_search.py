@@ -536,6 +536,40 @@ async def test_notify_nearby_counts_only_users_with_push_subscriptions(
 
 
 @pytest.mark.asyncio
+async def test_notify_nearby_limits_recipients_per_order(
+	db, customer, executor, monkeypatch
+):
+	"""Рассылка о новом заказе ограничена лимитом получателей."""
+	calls: list[dict] = []
+	enable_push(monkeypatch, calls)
+	monkeypatch.setattr(settings, "push_nearby_max_recipients", 2)
+
+	second = await make_user(
+		db, email="executor2@test.com", username="executor2"
+	)
+	third = await make_user(
+		db, email="executor3@test.com", username="executor3"
+	)
+	for user in (executor, second, third):
+		await set_auto_search(db, user.id)
+		await add_push_subscription(db, user.id)
+
+	order = await make_order(db, customer_id=customer.id)
+	# rollback внутри notify_nearby_users истекает ORM-объекты: сохраняем id заранее.
+	expected = sorted([executor.id, second.id, third.id])[:2]
+	# Фиксируем фикстуры: внутренний rollback notify_nearby_users их не откатит.
+	await db.commit()
+
+	assert await OrderService.notify_nearby_users(db, order) == 2
+	assert len(calls) == 2
+	notified = sorted(
+		int(call["subscription_info"]["endpoint"].rsplit("-", 1)[-1])
+		for call in calls
+	)
+	assert notified == expected
+
+
+@pytest.mark.asyncio
 async def test_notify_nearby_rolls_back_session_on_search_error():
 	"""Ошибка поиска подписчиков откатывает незавершённую транзакцию сессии."""
 	rolled_back: list[bool] = []

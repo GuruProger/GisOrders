@@ -201,6 +201,10 @@ class Settings(BaseSettings):
 	push_max_subscriptions_per_user: int = Field(
 		default=10, alias="PUSH_MAX_SUBSCRIPTIONS_PER_USER"
 	)
+	# Максимум получателей рассылки о новом заказе рядом на один заказ.
+	push_nearby_max_recipients: int = Field(
+		default=500, alias="PUSH_NEARBY_MAX_RECIPIENTS"
+	)
 	# Разрешённые хосты push-сервисов. Запись "*." соответствует только
 	# поддоменам, обычная запись — точному хосту и его поддоменам.
 	push_allowed_hosts: list[str] = Field(
@@ -227,6 +231,13 @@ class Settings(BaseSettings):
 	def validate_push_max_subscriptions(cls, value: int) -> int:
 		if value <= 0:
 			raise ValueError("PUSH_MAX_SUBSCRIPTIONS_PER_USER должен быть больше 0")
+		return value
+
+	@field_validator("push_nearby_max_recipients")
+	@classmethod
+	def validate_push_nearby_max_recipients(cls, value: int) -> int:
+		if value <= 0:
+			raise ValueError("PUSH_NEARBY_MAX_RECIPIENTS должен быть больше 0")
 		return value
 	
 	@model_validator(mode="after")

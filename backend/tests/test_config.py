@@ -87,6 +87,7 @@ def test_push_settings_defaults():
 	settings = Settings(DB_URL=DB_URL, JWT_SECRET_KEY="x" * 32)
 	assert settings.push_timeout_seconds == 5.0
 	assert settings.push_max_subscriptions_per_user == 10
+	assert settings.push_nearby_max_recipients == 500
 	assert "fcm.googleapis.com" in settings.push_allowed_hosts
 	assert "*.google.com" in settings.push_allowed_hosts
 
@@ -107,6 +108,16 @@ def test_push_max_subscriptions_must_be_positive():
 			DB_URL=DB_URL,
 			JWT_SECRET_KEY="x" * 32,
 			PUSH_MAX_SUBSCRIPTIONS_PER_USER=0,
+		)
+
+
+@pytest.mark.parametrize("recipients", [0, -1])
+def test_push_nearby_max_recipients_must_be_positive(recipients):
+	with pytest.raises(ValidationError):
+		Settings(
+			DB_URL=DB_URL,
+			JWT_SECRET_KEY="x" * 32,
+			PUSH_NEARBY_MAX_RECIPIENTS=recipients,
 		)
 
 

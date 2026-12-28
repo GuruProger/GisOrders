@@ -145,6 +145,10 @@ class OrderService:
 						AutoSearchSubscription.radius_km * 1000,
 					),
 				)
+				# Ограничивает амплификацию push на один заказ: детерминированный
+				# порядок по user_id и жёсткий предел числа получателей.
+				.order_by(AutoSearchSubscription.user_id)
+				.limit(settings.push_nearby_max_recipients)
 			)
 			user_ids = list((await session.execute(stmt)).scalars().all())
 		except Exception:
