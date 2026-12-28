@@ -109,6 +109,15 @@ Frontend в production раздаётся nginx и проксирует `/api/`,
 только со статического адреса nginx (`172.28.0.10`), поэтому клиент не может
 подделать IP для rate limiting.
 
+nginx скрывает версию (`server_tokens off`) и задаёт явные таймауты
+проксирования: `proxy_connect_timeout 5s`, `proxy_read_timeout`/`proxy_send_timeout`
+30s для HTTP-локаций и 3600s для WebSocket-чатов. uvicorn запускается с двумя
+воркерами, `--limit-concurrency 100`, `--backlog 2048`,
+`--timeout-keep-alive 5` и `--timeout-graceful-shutdown 20`, чтобы ограничить
+одновременные запросы и корректно завершать соединения при перезапуске; в
+`docker-compose.prod.yml` для backend задан `stop_grace_period: 25s`, чтобы
+Docker ждал дольше этого таймаута.
+
 ## Обновление версии
 
 1. Сделайте резервную копию: `scripts/backup.sh`.

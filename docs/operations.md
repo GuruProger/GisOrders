@@ -35,6 +35,7 @@
 | `MAX_PROPOSALS_PER_DAY` | лимит откликов за 24 часа | `3` |
 | `PUSH_TIMEOUT_SECONDS` / `PUSH_MAX_SUBSCRIPTIONS_PER_USER` | таймаут Web Push и лимит подписок | `5` / `10` |
 | `PUSH_ALLOWED_HOSTS` | JSON-массив разрешённых хостов push-сервисов | встроенный список |
+| `PUSH_NEARBY_MAX_RECIPIENTS` | максимум получателей рассылки `notify_nearby_users` на один заказ | `500` |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | пара VAPID-ключей для Web Push (base64url); задаются только вместе, иначе backend не стартует; без них push не отправляется | не заданы |
 | `VAPID_SUBJECT` | контакт отправителя в VAPID claims (`mailto:` или URL) | `mailto:admin@gisorders.local` |
 | `VITE_VAPID_PUBLIC_KEY` | публичный VAPID-ключ для сборки фронтенда; должен совпадать с `VAPID_PUBLIC_KEY` и быть из той же пары, что `VAPID_PRIVATE_KEY` | не задан |
@@ -127,6 +128,8 @@ uv run python scripts/cleanup_media.py --min-age-hours 24  # удалить
 Запускайте раз в сутки по cron; в production команды выполняются внутри
 контейнера через `python`, а не `uv run`. Полные команды, cron/systemd и
 порог `--min-age-hours` — в [`runbook/maintenance.md`](runbook/maintenance.md).
+Готовые systemd-юниты и таймеры для этой очистки лежат в
+[`scripts/systemd/`](../scripts/systemd/).
 
 ## CI-гейты
 
@@ -136,8 +139,8 @@ GitHub Actions ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)):
   (`backend/pyproject.toml`) и `pip-audit` по production-зависимостям;
 - `frontend` — `pnpm audit --prod`, unit-тесты, typecheck и production-сборка;
 - `e2e` — Playwright на PostGIS-сервисе с живым backend и Vite;
-- `docker` — сборка production-образов с `--pull` и Trivy-скан
-  (CRITICAL/HIGH);
+- `docker` — сборка production-образов с `--pull`, проверка
+  `nginx -t` для frontend-образа и Trivy-скан (CRITICAL/HIGH);
 - `security` — Trivy по сторонним образам (`postgis`, `redis`, `nginx`,
   `node`).
 
