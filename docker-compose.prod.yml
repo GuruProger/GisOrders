@@ -42,6 +42,8 @@ services:
       dockerfile: Dockerfile.prod
       pull: true
     restart: unless-stopped
+    # uvicorn waits up to 20s for graceful shutdown; give Docker a bit more.
+    stop_grace_period: 25s
     # Firmware-style hardening: immutable root filesystem, no privilege gain and
     # no Linux capabilities. Writes are confined to the media volume and /tmp.
     read_only: true
