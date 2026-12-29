@@ -1,0 +1,10 @@
+[Unit]
+Description=GisOrders: update nginx IP blocklist
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Поправьте путь под фактический каталог приложения (здесь — /opt/gisorders).
+WorkingDirectory=/opt/gisorders
+ExecStart=/opt/gisorders/scripts/update-ip-blocklists.sh
