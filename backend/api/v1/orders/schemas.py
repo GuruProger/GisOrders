@@ -17,11 +17,13 @@ from core.time import as_utc, utcnow
 from .models import OrderStatus, ProposalStatus
 from .normalization import normalize_tree_type
 
+MAX_PHOTO_URL_LENGTH = 2048
+
 
 # Базовые схемы для Order
 class OrderBase(BaseModel):
 	title: str = Field(..., min_length=5, max_length=200)
-	description: str = Field(..., min_length=10)
+	description: str = Field(..., min_length=10, max_length=5000)
 	min_price: Optional[float] = Field(None, ge=0)
 	max_price: Optional[float] = Field(None, ge=0)
 	deadline: datetime
@@ -35,6 +37,8 @@ class OrderBase(BaseModel):
 	def validate_photos_count(cls, v):
 		if v is not None and len(v) > settings.max_photos_per_order:
 			raise ValueError(f'Не более {settings.max_photos_per_order} фотографий')
+		if v is not None and any(len(url) > MAX_PHOTO_URL_LENGTH for url in v):
+			raise ValueError(f'URL фотографии не должен превышать {MAX_PHOTO_URL_LENGTH} символов')
 		# Клиент может прислать подписанный URL — в БД храним только путь.
 		return [canonical_media_url(url) for url in v] if v is not None else v
 
@@ -66,7 +70,7 @@ class OrderCreate(OrderBase):
 
 class OrderUpdate(BaseModel):
 	title: Optional[str] = Field(None, min_length=5, max_length=200)
-	description: Optional[str] = Field(None, min_length=10)
+	description: Optional[str] = Field(None, min_length=10, max_length=5000)
 	min_price: Optional[float] = Field(None, ge=0)
 	max_price: Optional[float] = Field(None, ge=0)
 	deadline: Optional[datetime] = None
@@ -82,6 +86,8 @@ class OrderUpdate(BaseModel):
 	def validate_photos_count(cls, v):
 		if v is not None and len(v) > settings.max_photos_per_order:
 			raise ValueError(f'Не более {settings.max_photos_per_order} фотографий')
+		if v is not None and any(len(url) > MAX_PHOTO_URL_LENGTH for url in v):
+			raise ValueError(f'URL фотографии не должен превышать {MAX_PHOTO_URL_LENGTH} символов')
 		# Подписанные клиентом URL приводим обратно к каноническому пути.
 		return [canonical_media_url(url) for url in v] if v is not None else v
 
@@ -194,7 +200,7 @@ class OrderFilters(BaseModel):
 	user_lon: float = Field(..., ge=-180, le=180)
 	min_price: Optional[float] = Field(None, ge=0)
 	max_price: Optional[float] = Field(None, ge=0)
-	tree_type: Optional[str] = None
+	tree_type: Optional[str] = Field(None, max_length=50)
 	search: Optional[str] = Field(None, max_length=200)
 	max_height: Optional[float] = Field(None, gt=0)
 	page: int = Field(1, ge=1)

@@ -13,8 +13,8 @@ from core.config import settings
 
 class UserBase(BaseModel):
 	email: EmailStr
-	username: str
-	phone_number: Optional[str] = Field(None, pattern=r'^\+7\d{10}$')
+	username: str = Field(..., max_length=64)
+	phone_number: Optional[str] = Field(None, pattern=r'^\+7\d{10}$', max_length=20)
 	
 	@field_validator('phone_number')
 	def validate_phone_format(cls, v: Optional[str]) -> Optional[str]:
@@ -48,7 +48,7 @@ def validate_password_strength(value: str) -> str:
 
 
 class UserCreate(UserBase):
-	password: str = Field(..., min_length=8)
+	password: str = Field(..., min_length=8, max_length=128)
 	
 	@field_validator('password')
 	def password_strength(cls, v: str) -> str:
@@ -57,9 +57,9 @@ class UserCreate(UserBase):
 
 class UserUpdate(BaseModel):
 	email: Optional[EmailStr] = None
-	username: Optional[str] = None
-	phone_number: Optional[str] = Field(None, pattern=r'^\+7\d{10}$')
-	current_password: Optional[str] = Field(default=None, min_length=1)
+	username: Optional[str] = Field(None, max_length=64)
+	phone_number: Optional[str] = Field(None, pattern=r'^\+7\d{10}$', max_length=20)
+	current_password: Optional[str] = Field(default=None, min_length=1, max_length=128)
 	
 	@field_validator('phone_number')
 	def validate_phone_format(cls, v: Optional[str]) -> Optional[str]:
@@ -98,7 +98,7 @@ class UserPublicResponse(BaseModel):
 
 class LoginRequest(BaseModel):
 	email: EmailStr
-	password: str
+	password: str = Field(..., max_length=128)
 
 
 class Token(BaseModel):
@@ -109,12 +109,12 @@ class Token(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-	refresh_token: str = Field(..., min_length=16)
+	refresh_token: str = Field(..., min_length=16, max_length=512)
 
 
 class PasswordChangeRequest(BaseModel):
-	current_password: str = Field(..., min_length=1)
-	new_password: str = Field(..., min_length=8)
+	current_password: str = Field(..., min_length=1, max_length=128)
+	new_password: str = Field(..., min_length=8, max_length=128)
 	
 	@field_validator('new_password')
 	def password_strength(cls, v: str) -> str:
@@ -122,14 +122,14 @@ class PasswordChangeRequest(BaseModel):
 
 
 class DeleteAccountRequest(BaseModel):
-	current_password: str = Field(..., min_length=1)
+	current_password: str = Field(..., min_length=1, max_length=128)
 
 
 class UserAdminUpdate(BaseModel):
 	"""Админ может обновлять любые поля пользователя, включая флаги прав."""
 	email: Optional[EmailStr] = None
-	username: Optional[str] = None
-	phone_number: Optional[str] = Field(None, pattern=r'^\+7\d{10}$')
+	username: Optional[str] = Field(None, max_length=64)
+	phone_number: Optional[str] = Field(None, pattern=r'^\+7\d{10}$', max_length=20)
 	is_admin: Optional[bool] = None
 	is_active: Optional[bool] = None
 
@@ -159,8 +159,8 @@ class ForgotPasswordRequest(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-	token: str = Field(..., min_length=16)
-	new_password: str = Field(..., min_length=8)
+	token: str = Field(..., min_length=16, max_length=512)
+	new_password: str = Field(..., min_length=8, max_length=128)
 	
 	@field_validator('new_password')
 	def password_strength(cls, v: str) -> str:
@@ -168,7 +168,7 @@ class ResetPasswordRequest(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
-	token: str
+	token: str = Field(..., max_length=512)
 
 
 class ForgotPasswordResponse(BaseModel):

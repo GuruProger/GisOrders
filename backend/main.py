@@ -13,7 +13,7 @@ from core.database import db_helper
 from core.errors import ServiceUnavailableError, register_error_handlers
 from core.logging import configure_logging
 from core.media import SignedStaticFiles
-from core.middleware import RequestIDMiddleware
+from core.middleware import BodySizeLimitMiddleware, RequestIDMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,13 @@ app.mount(
     name="media",
 )
 
+# Лимит размера тела ставится раньше CORS, чтобы 413 получил CORS-заголовки,
+# а RequestID добавляется последним и остаётся самым внешним.
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    max_body_bytes=settings.max_request_body_bytes,
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -77,7 +84,7 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
-# Добавляется последним, поэтому оборачивает и CORS-ответы (включая preflight).
+# Добавляется последним, поэтому оборачивает и CORS/413-ответы (включая preflight).
 app.add_middleware(RequestIDMiddleware)
 
 
