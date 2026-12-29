@@ -2,6 +2,10 @@ services:
   postgres_db:
     image: postgis/postgis:17-3.5
     restart: unless-stopped
+    # Resource caps protect the host from runaway memory/CPU/fork usage.
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
     # Entrypoint needs its default capabilities; only block privilege escalation.
     security_opt:
       - no-new-privileges:true
@@ -23,9 +27,15 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # Resource caps protect the host from runaway memory/CPU/fork usage.
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
     security_opt:
       - no-new-privileges:true
-    command: ["redis-server", "--appendonly", "yes", "--loglevel", "warning"]
+    # noeviction keeps rate-limit counters and pub/sub state from being silently
+    # evicted; the container memory limit bounds any overrun instead.
+    command: ["redis-server", "--appendonly", "yes", "--loglevel", "warning", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis_data:/data
     healthcheck:
@@ -42,6 +52,10 @@ services:
       dockerfile: Dockerfile.prod
       pull: true
     restart: unless-stopped
+    # Resource caps protect the host from runaway memory/CPU/fork usage.
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
     # uvicorn waits up to 20s for graceful shutdown; give Docker a bit more.
     stop_grace_period: 25s
     # Firmware-style hardening: immutable root filesystem, no privilege gain and
@@ -89,6 +103,10 @@ services:
       args:
         VITE_VAPID_PUBLIC_KEY: ${VITE_VAPID_PUBLIC_KEY:-}
     restart: unless-stopped
+    # Resource caps protect the host from runaway memory/CPU/fork usage.
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
     read_only: true
     # nginx needs writable temp and runtime paths; the master still binds :80 as
     # root, so capabilities must NOT be dropped (NET_BIND_SERVICE, CHOWN,
