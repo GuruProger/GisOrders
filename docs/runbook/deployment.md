@@ -111,12 +111,33 @@ Frontend в production раздаётся nginx и проксирует `/api/`,
 
 nginx скрывает версию (`server_tokens off`) и задаёт явные таймауты
 проксирования: `proxy_connect_timeout 5s`, `proxy_read_timeout`/`proxy_send_timeout`
-30s для HTTP-локаций и 3600s для WebSocket-чатов. uvicorn запускается с двумя
-воркерами, `--limit-concurrency 100`, `--backlog 2048`,
-`--timeout-keep-alive 5` и `--timeout-graceful-shutdown 20`, чтобы ограничить
-одновременные запросы и корректно завершать соединения при перезапуске; в
-`docker-compose.prod.yml` для backend задан `stop_grace_period: 25s`, чтобы
-Docker ждал дольше этого таймаута.
+30s для HTTP-локаций и 3600s для WebSocket-чатов. Дополнительно nginx ограничивает
+частоту и число соединений по IP через `limit_req`/`limit_conn` (зоны `api_req`,
+`api_conn`, `ws_req`, `media_req` в `nginx-map.conf`) и возвращает `429` с
+JSON-телом в формате приложения (`error_code: rate_limited`) и `Retry-After: 1`;
+список зон и burst — в [`../operations.md`](../operations.md). Лимит тела
+`client_max_body_size 10m` совпадает с backend `MAX_REQUEST_BODY_BYTES`;
+превышение на краю nginx возвращает JSON `413` (`payload_too_large`) через
+`error_page`. На уровне `server` включён `proxy_request_buffering off`, чтобы не
+буферизовать тела в tmpfs nginx и стримить их в backend; `/health` и `/media/`
+принимают только `GET`/`HEAD` (`limit_except GET`), остальные методы получают
+`403`.
+
+uvicorn запускается с двумя воркерами, `--limit-concurrency 100`,
+`--backlog 2048`, `--timeout-keep-alive 5`, `--timeout-graceful-shutdown 20`, а
+также с WebSocket-лимитами `--ws-max-size 65536`, `--ws-ping-interval 25` и
+`--ws-ping-timeout 20` (в дополнение к backend-лимитам `WS_MAX_MESSAGE_BYTES`,
+`WS_EVENT_RATE_LIMIT*`, `WS_IDLE_TIMEOUT_SECONDS` и close-кодам `4408`/`4409`/
+`4429`). Протокольный потолок uvicorn 65536 байт оставляет приложению обработку
+кадров больше `WS_MAX_MESSAGE_BYTES=4096` (закрытие кодом `4409`), а кадры
+больше 65536 закрывает сам uvicorn кодом `1009`. Это ограничивает одновременные
+запросы, размер WebSocket-сообщений и корректно завершает соединения при
+перезапуске; в `docker-compose.prod.yml` для
+backend задан `stop_grace_period: 25s`, чтобы Docker ждал дольше этого таймаута.
+Там же каждому сервису заданы `mem_limit`/`cpus`/`pids_limit` (защита от
+исчерпания ресурсов), а Redis — `--maxmemory 128mb --maxmemory-policy noeviction`,
+чтобы не вытеснять счётчики rate limiting и pub/sub; значения — в
+[`../operations.md`](../operations.md).
 
 ## Обновление версии
 

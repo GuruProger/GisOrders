@@ -29,9 +29,18 @@
 | `LOGIN_RATE_LIMIT` / `LOGIN_RATE_WINDOW_SECONDS` | попытки входа на IP+email | `10` / `60` |
 | `REGISTER_RATE_LIMIT` / `REGISTER_RATE_WINDOW_SECONDS` | регистрации на IP | `5` / `3600` |
 | `FORGOT_PASSWORD_RATE_LIMIT` / `FORGOT_PASSWORD_RATE_WINDOW_SECONDS` | запросы сброса пароля на IP+email | `5` / `3600` |
+| `REFRESH_RATE_LIMIT` / `REFRESH_RATE_WINDOW_SECONDS` | обновление access-токена (refresh) | `30` / `60` |
+| `RESET_PASSWORD_RATE_LIMIT` / `RESET_PASSWORD_RATE_WINDOW_SECONDS` | сброс пароля по токену | `10` / `900` |
+| `VERIFY_EMAIL_RATE_LIMIT` / `VERIFY_EMAIL_RATE_WINDOW_SECONDS` | подтверждение email по токену | `10` / `900` |
+| `ORDER_WRITE_RATE_LIMIT` / `ORDER_WRITE_RATE_WINDOW_SECONDS` | изменяющие запросы по заказам | `30` / `60` |
+| `MESSAGE_RATE_LIMIT` / `MESSAGE_RATE_WINDOW_SECONDS` | отправка сообщений в чатах | `60` / `60` |
+| `MAX_REQUEST_BODY_BYTES` | глобальный лимит тела HTTP-запроса в backend; при превышении — `413` с `error_code` `payload_too_large` (внешний `client_max_body_size 10m` в nginx совпадает с этим лимитом) | `10485760` (10 МБ) |
 | `LOG_LEVEL` | минимальный уровень логов | `INFO` |
 | `LOG_JSON` | писать логи одной JSON-строкой | `false` |
 | `WS_AUTH_TIMEOUT_SECONDS` | ожидание кадра авторизации WebSocket | `10` |
+| `WS_MAX_MESSAGE_BYTES` | максимальный размер одного WebSocket-сообщения, байт | `4096` |
+| `WS_EVENT_RATE_LIMIT` / `WS_EVENT_RATE_WINDOW_SECONDS` | лимит входящих событий WebSocket за окно | `60` / `10` |
+| `WS_IDLE_TIMEOUT_SECONDS` | простой WebSocket без событий до закрытия | `90` |
 | `MAX_PROPOSALS_PER_DAY` | лимит откликов за 24 часа | `3` |
 | `PUSH_TIMEOUT_SECONDS` / `PUSH_MAX_SUBSCRIPTIONS_PER_USER` | таймаут Web Push и лимит подписок | `5` / `10` |
 | `PUSH_ALLOWED_HOSTS` | JSON-массив разрешённых хостов push-сервисов | встроенный список |
@@ -87,6 +96,40 @@ payload уведомлений — в [`domain-rules.md`](domain-rules.md).
 - nginx выставляет CSP, `X-Frame-Options`, `Referrer-Policy`,
   `Permissions-Policy` и HSTS. HSTS применяется браузером только по HTTPS,
   поэтому TLS завершается на внешнем прокси.
+- nginx ограничивает частоту и число соединений по IP (зоны в
+  `frontend/nginx-map.conf`): `/api/` — `10r/s` с `burst=20 nodelay` и
+  `limit_conn api_conn 20`; `/api/v1/ws/` — `5r/s` с `burst=10 nodelay` и
+  `limit_conn ws_conn 5`; `/media/` — `30r/s` с `burst=60 nodelay` и
+  `limit_conn api_conn 20`. Превышение возвращает `429` с JSON-телом
+  `{"detail":"Слишком много запросов. Попробуйте позже","error_code":"rate_limited"}`
+  и заголовком `Retry-After: 1`, как у backend.
+- `client_max_body_size 10m` в nginx совпадает с backend-лимитом
+  `MAX_REQUEST_BODY_BYTES` (10 МБ); превышение на краю nginx тоже отдаёт JSON
+  `413` с `error_code` `payload_too_large`, а backend дополнительно отклоняет
+  тела больше этого лимита с тем же `413`. На уровне `server` включён
+  `proxy_request_buffering off`, поэтому все проксируемые локации (`/api/`,
+  `/health`, `/media/`, WebSocket) потоково передают тело в backend без
+  буферизации в tmpfs `/var/cache/nginx` (иначе параллельные загрузки могли бы
+  исчерпать память/tmpfs nginx). `/health` и `/media/` — read-only эндпоинты:
+  через `limit_except GET` разрешены только `GET`/`HEAD`, остальные методы
+  получают `403` до проксирования. Лимит тела при этом проверяют и nginx, и
+  backend; `proxy_intercept_errors` выключен, поэтому `413` backend (например,
+  `file_too_large` для файла больше 5 МБ) проходят без подмены.
+- WebSocket-чаты ограничены на стороне backend: размер сообщения
+  `WS_MAX_MESSAGE_BYTES=4096`, частота входящих событий `WS_EVENT_RATE_LIMIT=60`
+  за `WS_EVENT_RATE_WINDOW_SECONDS=10`, простой `WS_IDLE_TIMEOUT_SECONDS=90`.
+  Клиент отправляет app-level ping каждые 25 с; uvicorn запускается с
+  `--ws-max-size 65536 --ws-ping-interval 25 --ws-ping-timeout 20`. Протокольный
+  потолок uvicorn 65536 байт задан с запасом: кадры больше
+  `WS_MAX_MESSAGE_BYTES=4096` до 65536 обрабатывает приложение и закрывает
+  соединение кодом `4409`, а кадры больше 65536 отклоняет uvicorn кодом `1009`.
+  Нарушения лимитов закрывают соединение close-кодами `4408`, `4409` или `4429`.
+- В `docker-compose.prod.yml` каждому сервису заданы лимиты ресурсов
+  (`mem_limit`/`cpus`/`pids_limit`) как защита от исчерпания памяти, CPU и
+  процессов: `postgres_db` — 1g / 1.0 / 256, `redis` — 256m / 0.5 / 128,
+  `backend` — 512m / 1.0 / 256, `frontend` — 128m / 0.5 / 128. Redis запущен с
+  `--maxmemory 128mb --maxmemory-policy noeviction`, чтобы лимиты частоты и
+  pub/sub не вытеснялись молча; переполнение ограничивается лимитом контейнера.
 
 Пошаговый первый запуск, обновление и откат — в
 [`runbook/deployment.md`](runbook/deployment.md). TLS, `X-Forwarded-Proto` и
