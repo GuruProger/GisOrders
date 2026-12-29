@@ -3,8 +3,10 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.config import settings
 from core.database import db_helper
 from core.errors import ForbiddenError, NotFoundError
+from core.rate_limit import build_rate_limiter, enforce_rate_limit, rate_limit_key
 from core.security import get_current_active_user
 
 from ..admin.audit import AdminAuditAction, record_admin_action
@@ -26,6 +28,11 @@ from .schemas import (
 from .services import OrderProposalService, OrderService
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+order_write_limiter = build_rate_limiter(
+	limit=settings.order_write_rate_limit,
+	window_seconds=settings.order_write_rate_window_seconds,
+)
 
 # Только эти имена полей попадают в журнал: значения не сохраняются,
 # описание/адрес/фото/координаты исключены как персональные и геоданные.
@@ -51,9 +58,14 @@ PROPOSAL_AUDIT_FIELDS = {"proposed_price"}
 )
 async def create_order(
 		order_data: OrderCreate,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	await enforce_rate_limit(
+		order_write_limiter,
+		rate_limit_key(request, "order_write", str(current_user.id)),
+	)
 	order = await OrderService.create_order(session, order_data, current_user.id)
 	await session.commit()
 	# Уведомляем подписчиков авто-поиска только после успешного коммита:
@@ -94,7 +106,7 @@ async def get_all_orders(
 		per_page: int = Query(20, ge=1, le=100, description="Количество элементов на странице"),
 		status: Optional[OrderStatus] = Query(None, description="Фильтр по статусу заказа"),
 		customer_id: Optional[int] = Query(None, description="Фильтр по заказчику"),
-		tree_type: Optional[str] = Query(None, description="Фильтр по типу дерева"),
+		tree_type: Optional[str] = Query(None, max_length=50, description="Фильтр по типу дерева"),
 		search: Optional[str] = Query(None, max_length=200, description="Поиск по названию и описанию"),
 		sort_by: str = Query("created_at", description="Поле для сортировки",
 		                     pattern="^(created_at|deadline|min_price)$"),
@@ -136,7 +148,7 @@ async def get_available_orders(
 		user_lon: float = Query(..., ge=-180, le=180, description="Долгота пользователя"),
 		min_price: Optional[float] = Query(None, ge=0, description="Минимальная цена"),
 		max_price: Optional[float] = Query(None, ge=0, description="Максимальная цена"),
-		tree_type: Optional[str] = Query(None, description="Тип дерева"),
+		tree_type: Optional[str] = Query(None, max_length=50, description="Тип дерева"),
 		search: Optional[str] = Query(None, max_length=200, description="Поиск по названию и описанию"),
 		max_height: Optional[float] = Query(None, gt=0, description="Максимальная высота дерева"),
 		page: int = Query(1, ge=1, description="Номер страницы"),
@@ -198,6 +210,10 @@ async def update_order(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	await enforce_rate_limit(
+		order_write_limiter,
+		rate_limit_key(request, "order_write", str(current_user.id)),
+	)
 	update_dict = update_data.model_dump(exclude_unset=True)
 	changed_fields = sorted(set(update_dict) & ORDER_AUDIT_FIELDS)
 	order = await OrderService.update_order(
@@ -234,6 +250,10 @@ async def close_order(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+		await enforce_rate_limit(
+			order_write_limiter,
+			rate_limit_key(request, "order_write", str(current_user.id)),
+		)
 		is_admin = current_user.is_admin
 		before = await OrderService.get_order_by_id(session, order_id) if is_admin else None
 		old_status = before.status.value if before is not None else None
@@ -267,9 +287,14 @@ async def close_order(
 )
 async def confirm_order_completion(
 		order_id: int,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+		await enforce_rate_limit(
+			order_write_limiter,
+			rate_limit_key(request, "order_write", str(current_user.id)),
+		)
 		order = await OrderService.confirm_completion(session, order_id, current_user.id)
 		await session.commit()
 		return OrderConfirmResponse(
@@ -291,6 +316,10 @@ async def delete_order(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	await enforce_rate_limit(
+		order_write_limiter,
+		rate_limit_key(request, "order_write", str(current_user.id)),
+	)
 	is_admin = current_user.is_admin
 	target = await OrderService.get_order_by_id(session, order_id) if is_admin else None
 	target_label = target.title if target is not None else None
@@ -321,9 +350,14 @@ async def delete_order(
 async def create_proposal(
 		order_id: int,
 		proposal_data: OrderProposalCreate,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	await enforce_rate_limit(
+		order_write_limiter,
+		rate_limit_key(request, "order_write", str(current_user.id)),
+	)
 	proposal = await OrderProposalService.create_proposal(
 		session, proposal_data, order_id, current_user.id
 	)
@@ -349,6 +383,10 @@ async def accept_proposal(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	await enforce_rate_limit(
+		order_write_limiter,
+		rate_limit_key(request, "order_write", str(current_user.id)),
+	)
 	is_admin = current_user.is_admin
 	order = await OrderService.get_order_by_id(session, order_id) if is_admin else None
 	order_title = order.title if order is not None else None
@@ -447,6 +485,10 @@ async def update_proposal(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	await enforce_rate_limit(
+		order_write_limiter,
+		rate_limit_key(request, "order_write", str(current_user.id)),
+	)
 	update_dict = update_data.model_dump(exclude_unset=True)
 	changed_fields = sorted(set(update_dict) & PROPOSAL_AUDIT_FIELDS)
 	is_admin = current_user.is_admin
@@ -486,6 +528,10 @@ async def delete_proposal(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	await enforce_rate_limit(
+		order_write_limiter,
+		rate_limit_key(request, "order_write", str(current_user.id)),
+	)
 	is_admin = current_user.is_admin
 	target = (
 		await OrderProposalService.get_proposal_by_id(session, proposal_id)

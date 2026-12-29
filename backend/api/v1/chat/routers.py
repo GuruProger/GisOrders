@@ -1,11 +1,13 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.config import settings
 from core.database import db_helper
 from core.errors import ForbiddenError, NotFoundError
+from core.rate_limit import build_rate_limiter, enforce_rate_limit, rate_limit_key
 from core.security import get_current_active_user
 
 from ..users.models import User
@@ -17,6 +19,11 @@ from .services import ChatService, MessageService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chats", tags=["chats"])
+
+message_limiter = build_rate_limiter(
+	limit=settings.message_rate_limit,
+	window_seconds=settings.message_rate_window_seconds,
+)
 
 MESSAGE_PUSH_BODY_LIMIT = 120
 
@@ -136,9 +143,14 @@ async def get_chat(
 async def send_message(
 		chat_id: int,
 		message_data: MessageCreate,
+		request: Request,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		current_user: Annotated[User, Depends(get_current_active_user)],
 ):
+	await enforce_rate_limit(
+		message_limiter,
+		rate_limit_key(request, "message", str(current_user.id)),
+	)
 	message = await MessageService.create_message(
 		session,
 		chat_id,

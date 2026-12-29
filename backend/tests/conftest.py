@@ -154,13 +154,18 @@ async def commit_order(db, monkeypatch) -> AsyncGenerator[CommitOrderProbe, None
 @pytest.fixture(autouse=True)
 def reset_rate_limiters():
     """Лимиты живут в памяти процесса - сбрасываем их между тестами."""
+    from api.v1.chat.routers import message_limiter
+    from api.v1.orders.routers import order_write_limiter
     from api.v1.uploads.routers import upload_limiter
     from api.v1.users.routers import (
         auto_search_limiter,
         forgot_password_limiter,
         login_limiter,
         push_subscribe_limiter,
+        refresh_limiter,
         register_limiter,
+        reset_password_limiter,
+        verify_email_limiter,
     )
 
     limiters = (
@@ -169,6 +174,11 @@ def reset_rate_limiters():
         forgot_password_limiter,
         push_subscribe_limiter,
         auto_search_limiter,
+        refresh_limiter,
+        reset_password_limiter,
+        verify_email_limiter,
+        order_write_limiter,
+        message_limiter,
         upload_limiter,
     )
     for limiter in limiters:

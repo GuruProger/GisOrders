@@ -62,6 +62,18 @@ forgot_password_limiter = build_rate_limiter(
 	limit=settings.forgot_password_rate_limit,
 	window_seconds=settings.forgot_password_rate_window_seconds,
 )
+refresh_limiter = build_rate_limiter(
+	limit=settings.refresh_rate_limit,
+	window_seconds=settings.refresh_rate_window_seconds,
+)
+reset_password_limiter = build_rate_limiter(
+	limit=settings.reset_password_rate_limit,
+	window_seconds=settings.reset_password_rate_window_seconds,
+)
+verify_email_limiter = build_rate_limiter(
+	limit=settings.verify_email_rate_limit,
+	window_seconds=settings.verify_email_rate_window_seconds,
+)
 
 # registerPush вызывается при каждом монтировании/перезагрузке UI и
 # идемпотентен, поэтому лимит с запасом: 60/час, а не 10/час.
@@ -267,6 +279,7 @@ async def refresh_token(
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 		data: RefreshRequest | None = None,
 ):
+	await enforce_rate_limit(refresh_limiter, rate_limit_key(request, "refresh"))
 	raw_token, from_cookie = _resolve_refresh_token(request, data)
 	if raw_token is None:
 		raise AuthenticationError(
@@ -356,9 +369,14 @@ async def forgot_password(
 	),
 )
 async def reset_password(
+		request: Request,
 		data: ResetPasswordRequest,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 ):
+	await enforce_rate_limit(
+		reset_password_limiter,
+		rate_limit_key(request, "reset_password"),
+	)
 	user = await UserService.verify_password_reset_token(session, data.token)
 	if user is None:
 		raise AuthenticationError(
@@ -380,9 +398,14 @@ async def reset_password(
 	description="Проверяет токен верификации и подтверждает email пользователя",
 )
 async def verify_email(
+		request: Request,
 		data: VerifyEmailRequest,
 		session: Annotated[AsyncSession, Depends(db_helper.session_getter)],
 ):
+	await enforce_rate_limit(
+		verify_email_limiter,
+		rate_limit_key(request, "verify_email"),
+	)
 	user = await UserService.verify_email_verification_token(session, data.token)
 	if user is None:
 		raise AuthenticationError(
