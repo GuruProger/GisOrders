@@ -18,6 +18,8 @@
 | `POSTGRES_*` | параметры контейнера Postgres | — |
 | `BACKEND_PORT` | порт backend в dev-compose и локальном запуске; в production backend не публикуется | `8000` |
 | `FRONTEND_PORT` | хост-порт nginx в production | `8080` |
+| `IP_BLOCKLIST_DIR` | хостовая переменная nginx-блоклиста (не backend `Settings`): каталог с кэшем и `blocked-ips.conf`, монтируется в `frontend` как `/etc/nginx/blocklists:ro` | `./data/ip-blocklists` |
+| `IP_BLOCKLIST_ALLOW` | хостовая переменная блоклиста (не backend `Settings`): IP/CIDR через пробел, которые не блокируются (перекрывает блоклист) | не задан (пусто) |
 | `JWT_SECRET_KEY` | ключ подписи JWT (минимум 32 символа) | обязательна |
 | `JWT_ALGORITHM` | алгоритм подписи JWT (разрешён только `HS256`) | `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | время жизни access-токена | `15` |
@@ -61,7 +63,9 @@
 
 `POSTGRES_*` читаются контейнером Postgres; production compose собирает
 `DB_URL` из этих переменных. `BACKEND_PORT` нужен только dev-compose и
-локальному запуску — production backend порт не публикует.
+локальному запуску — production backend порт не публикует. `IP_BLOCKLIST_DIR`
+и `IP_BLOCKLIST_ALLOW` читает `scripts/update-ip-blocklists.sh` (а каталог
+монтирует `docker-compose.prod.yml`), в `backend/core/config.py` их нет.
 
 ### Web Push (VAPID)
 
@@ -131,6 +135,46 @@ payload уведомлений — в [`domain-rules.md`](domain-rules.md).
   `--maxmemory 128mb --maxmemory-policy noeviction`, чтобы лимиты частоты и
   pub/sub не вытеснялись молча; переполнение ограничивается лимитом контейнера.
 
+### IP-блоклист (Tor exit nodes + Spamhaus DROP)
+
+- nginx на краю блокирует запросы по geo-карте `$ip_blocked`
+  (`frontend/nginx-map.conf`: `geo $ip_blocked { default 0; include
+  /etc/nginx/blocklists/*.conf; }`). Проверка `if ($ip_blocked)` выполняется до
+  проксирования и rate limiting (`limit_req`/`limit_conn`) и через
+  `error_page 403 = @forbidden` возвращает JSON
+  `{"detail":"Доступ с вашего IP ограничен","error_code":"ip_blocked"}`.
+  Тот же обработчик отдаёт JSON `403`
+  `{"detail":"Доступ запрещён","error_code":"forbidden"}` для методов, не
+  разрешённых `limit_except GET` на `/health` и `/media/` (`GET`/`HEAD`
+  разрешены). Ответы backend `403` не перехватываются
+  (`proxy_intercept_errors off`).
+- Источники: Tor Project bulk exit list (только IPv4, обновление раз в час) и
+  Spamhaus DROP (`drop.txt` IPv4 и `dropv6.txt` IPv6, не чаще раза в сутки —
+  fair use Spamhaus; атрибуция «(c) The Spamhaus Project SLU» остаётся в шапке
+  сгенерированного файла). Датацентры/облака не блокируются.
+- `scripts/update-ip-blocklists.sh` читает `.env`/окружение
+  (`IP_BLOCKLIST_DIR`, `IP_BLOCKLIST_ALLOW`), кэширует источники в
+  `${IP_BLOCKLIST_DIR}/cache` и генерирует
+  `${IP_BLOCKLIST_DIR}/blocked-ips.conf` (строки `<ip|cidr> 1;`, allowlist —
+  `<entry> 0;`, записи отсортированы). Каталог монтируется в `frontend` как
+  `/etc/nginx/blocklists:ro`; `frontend/Dockerfile` создаёт его, отсутствие
+  файлов nginx не ломает. При неизменном файле перезагрузки нет; при
+  изменении скрипт проверяет `nginx -t -q` и делает `nginx -s reload` в
+  контейнере `frontend`, а при ошибке откатывает предыдущий файл и
+  перезагружает nginx с ним. Недоступный источник заменяется кэшем; без кэша
+  скрипт завершается ошибкой. Невалидный IP/CIDR в `IP_BLOCKLIST_ALLOW` —
+  ошибка.
+- В production скрипт запускается таймером
+  `gisorders-update-ip-blocklists.timer` (ежечасно; сам скрипт обновляет Tor
+  раз в час, Spamhaus — раз в сутки, поэтому ежечасный запуск корректен) или
+  вручную (см. [`runbook/maintenance.md`](runbook/maintenance.md)).
+- За доверенным внешним прокси обязателен `real_ip`
+  (`set_real_ip_from`/`real_ip_header`), иначе nginx видит IP прокси: rate
+  limit и `ip_blocked` работают некорректно, а попадание IP прокси в список
+  заблокирует всех клиентов. IP прокси и внешнего монитора добавляйте в
+  `IP_BLOCKLIST_ALLOW`. Подробнее —
+  [`runbook/tls-termination.md`](runbook/tls-termination.md).
+
 Пошаговый первый запуск, обновление и откат — в
 [`runbook/deployment.md`](runbook/deployment.md). TLS, `X-Forwarded-Proto` и
 `real_ip` — в [`runbook/tls-termination.md`](runbook/tls-termination.md).
@@ -171,8 +215,8 @@ uv run python scripts/cleanup_media.py --min-age-hours 24  # удалить
 Запускайте раз в сутки по cron; в production команды выполняются внутри
 контейнера через `python`, а не `uv run`. Полные команды, cron/systemd и
 порог `--min-age-hours` — в [`runbook/maintenance.md`](runbook/maintenance.md).
-Готовые systemd-юниты и таймеры для этой очистки лежат в
-[`scripts/systemd/`](../scripts/systemd/).
+Готовые systemd-юниты и таймеры для этой очистки и обновления IP-блоклиста
+лежат в [`scripts/systemd/`](../scripts/systemd/).
 
 ## CI-гейты
 

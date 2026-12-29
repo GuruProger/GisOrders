@@ -15,6 +15,10 @@ TLS должен завершать внешний прокси на том же
 3. `X-Forwarded-For` должен содержать исходный IP клиента. Nginx перезаписывает
    заголовок значением `$remote_addr`, поэтому за прокси нужно включить
    `real_ip`, иначе все клиенты получат один ключ rate limit (IP прокси).
+   `real_ip` обязателен и для IP-блоклиста (`$ip_blocked`): без него nginx
+   проверяет IP прокси, а не клиента, и блокирует/пропускает не тот адрес.
+   Если IP прокси попадёт в блоклист, будут заблокированы все клиенты —
+   добавьте IP прокси в `IP_BLOCKLIST_ALLOW`.
 4. HSTS включается только после того, как HTTPS реально проверен на всём сайте.
 
 ## Пример: Caddy на хосте
@@ -45,8 +49,9 @@ real_ip_header X-Forwarded-For;
 real_ip_recursive on;
 ```
 
-После этого `$remote_addr` — реальный клиент, и существующая перезапись
-`X-Forwarded-For $remote_addr` остаётся безопасной.
+После этого `$remote_addr` — реальный клиент, существующая перезапись
+`X-Forwarded-For $remote_addr` остаётся безопасной, а rate limiting и
+IP-блоклист (`$ip_blocked`) работают по IP клиента.
 
 > Важно: `set_real_ip_from` доверяет заголовку. Включайте его только если порт
 > nginx недоступен напрямую (bind на `127.0.0.1` или firewall). Иначе клиент
@@ -70,6 +75,11 @@ curl -m 2 http://<host>:8000/health || echo "backend port closed"
 curl -s -o /dev/null -w '%{http_code}\n' \
   -H 'X-Forwarded-For: 203.0.113.10' \
   https://app.example.com/api/v1/users/login/json
+
+# IP-блоклист: с заблокированного IP (Tor exit / Spamhaus DROP) /health
+# должен вернуть 403 с JSON {"detail":"Доступ с вашего IP ограничен","error_code":"ip_blocked"};
+# обычный клиент (и IP из IP_BLOCKLIST_ALLOW) получает 200
+curl -si https://app.example.com/health
 ```
 
 ## Связанные настройки
@@ -83,5 +93,6 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 
 TLS-конфигурация живёт вне репозитория, поэтому её нельзя проверить CI. При
 деплое пройдите чек-лист выше; без `X-Forwarded-Proto: https` вход сломается
-(браузер не отправит `Secure`-cookie), а без `real_ip` — rate limit будет
-общим на всех пользователей.
+(браузер не отправит `Secure`-cookie), а без `real_ip` rate limit будет
+общим на всех пользователей, и IP-блоклист будет проверять IP прокси вместо
+клиента (а попадание IP прокси в блоклист заблокирует весь трафик).

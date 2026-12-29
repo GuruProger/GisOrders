@@ -32,6 +32,11 @@ cp .env.example .env
   `VITE_VAPID_PUBLIC_KEY` — тот же публичный ключ (см. ниже);
 - `FRONTEND_PORT`, если стандартный порт 8080 занят. `BACKEND_PORT` нужен
   только dev-compose/локальному запуску: production backend не публикует.
+- `IP_BLOCKLIST_DIR` (по умолчанию `./data/ip-blocklists`) и, при
+  необходимости, `IP_BLOCKLIST_ALLOW` — IP/CIDR через пробел, которые не
+  блокируются (например, IP внешнего прокси и внешнего монитора `/health`).
+  Это хост-переменные nginx-блоклиста, а не `Settings` backend; см. «IP-блоклист»
+  в [`../operations.md`](../operations.md#ip-блоклист-tor-exit-nodes--spamhaus-drop).
 
 ### Web Push (VAPID)
 
@@ -86,7 +91,9 @@ cp .env.example .env
 #   Refresh-cookie требует HTTPS; при UI и API на разных поддоменах задайте
 #   REFRESH_COOKIE_DOMAIN, а внешний прокси должен передавать X-Forwarded-Proto.
 #   VAPID_* и VITE_VAPID_PUBLIC_KEY (тот же публичный ключ) — в этом же .env.
+mkdir -p data/ip-blocklists
 docker compose -f docker-compose.prod.yml up -d --build
+scripts/update-ip-blocklists.sh
 ```
 
 Проверка:
@@ -96,7 +103,23 @@ docker compose -f docker-compose.prod.yml ps
 curl -fsS "http://127.0.0.1:${FRONTEND_PORT:-8080}/health"
 curl -fsSI "http://127.0.0.1:${FRONTEND_PORT:-8080}/"
 docker compose -f docker-compose.prod.yml logs --tail=100 backend
+head -5 data/ip-blocklists/blocked-ips.conf
 ```
+
+Включите таймер обновления блоклиста (юниты из `scripts/systemd/`, см.
+[`maintenance.md`](maintenance.md#расписание-через-systemd)):
+
+```bash
+sudo cp scripts/systemd/gisorders-update-ip-blocklists.service \
+  scripts/systemd/gisorders-update-ip-blocklists.timer /etc/systemd/system/
+sudoedit /etc/systemd/system/gisorders-update-ip-blocklists.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now gisorders-update-ip-blocklists.timer
+```
+
+С адреса из `blocked-ips.conf` (Tor exit или диапазон Spamhaus DROP) nginx
+должен вернуть `403` с JSON `{"detail":"Доступ с вашего IP ограничен","error_code":"ip_blocked"}`;
+обычные клиенты получают `200` на `/health`.
 
 Миграции выполняются автоматически: entrypoint backend запускает
 `alembic upgrade head` до старта uvicorn. Если контейнер перезапускается,
@@ -121,7 +144,16 @@ JSON-телом в формате приложения (`error_code: rate_limite
 `error_page`. На уровне `server` включён `proxy_request_buffering off`, чтобы не
 буферизовать тела в tmpfs nginx и стримить их в backend; `/health` и `/media/`
 принимают только `GET`/`HEAD` (`limit_except GET`), остальные методы получают
-`403`.
+`403` (JSON `forbidden`).
+
+Каталог `data/ip-blocklists` монтируется в `frontend` как
+`/etc/nginx/blocklists:ro`. `scripts/update-ip-blocklists.sh` генерирует
+`blocked-ips.conf` из Tor exit list и Spamhaus DROP, кэширует источники в
+`data/ip-blocklists/cache/` и перезагружает nginx только при изменении файла
+(с откатом при ошибке `nginx -t`/`reload`); источники и allowlist описаны в
+[`../operations.md`](../operations.md). Дальше блоклист обновляется по
+systemd-таймеру `gisorders-update-ip-blocklists.timer` (ежечасно; Tor — раз в
+час, Spamhaus — раз в сутки).
 
 uvicorn запускается с двумя воркерами, `--limit-concurrency 100`,
 `--backlog 2048`, `--timeout-keep-alive 5`, `--timeout-graceful-shutdown 20`, а
@@ -193,7 +225,8 @@ docker compose -f docker-compose.prod.yml up -d --build
 ## Чек-лист после деплоя
 
 - [ ] Все контейнеры `running`/`healthy`.
-- [ ] `/health` отвечает 200.
+- [ ] `/health` отвечает 200 (для IP не из блоклиста; заблокированным nginx
+  отдаёт JSON `403` `error_code: ip_blocked`).
 - [ ] Frontend открывается, вход и список заказов работают.
 - [ ] В логах нет ошибок миграций и подключения к БД.
 - [ ] `CORS_ORIGINS` — явный список с публичным origin (backend не стартует с `*`).
@@ -205,4 +238,9 @@ docker compose -f docker-compose.prod.yml up -d --build
   `VAPID_PRIVATE_KEY` (парой), `VAPID_SUBJECT` и `VITE_VAPID_PUBLIC_KEY`,
   причём `VITE_VAPID_PUBLIC_KEY` совпадает с `VAPID_PUBLIC_KEY`; в логах
   backend нет предупреждений «VAPID ключи не настроены».
+- [ ] `data/ip-blocklists/blocked-ips.conf` не пуст, `scripts/update-ip-blocklists.sh`
+  отрабатывает без ошибок, а `gisorders-update-ip-blocklists.timer` активен
+  (`systemctl list-timers 'gisorders-*'`).
+- [ ] Заблокированный IP получает `403` JSON `ip_blocked`, а IP внешнего
+  прокси/монитора (если нужно) добавлен в `IP_BLOCKLIST_ALLOW`.
 - [ ] Свежая резервная копия существует и не пустая.

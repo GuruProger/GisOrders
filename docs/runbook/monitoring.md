@@ -18,7 +18,13 @@ healthchecks.io и т.п.) или собственный монитор вне �
 
 Backend не публикует порт: единственная внешняя точка входа — nginx на
 `${FRONTEND_PORT:-8080}`, который проксирует `/health` на backend. Проверять
-`http://<host>:8000/health` напрямую нельзя — этот порт закрыт.
+`http://<host>:8000/health` напрямую нельзя — этот порт закрыт. IP внешнего
+монитора при необходимости добавьте в `IP_BLOCKLIST_ALLOW`, чтобы
+IP-блоклист nginx не отрезал проверки `/health`.
+
+Если `/health` отвечает `403` с JSON `error_code: ip_blocked`, значит IP
+монитора попал в блоклист (Tor exit/Spamhaus DROP) — проверьте
+`data/ip-blocklists/blocked-ips.conf` и `IP_BLOCKLIST_ALLOW`.
 
 Дополнительно проверяйте frontend: `GET http://<host>:${FRONTEND_PORT:-8080}/`
 должен отдавать HTML. Это ловит падение nginx/сборки.
