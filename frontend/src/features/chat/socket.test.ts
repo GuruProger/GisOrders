@@ -394,3 +394,208 @@ test('a transient close never reports a terminal stop and still reconnects', asy
   // An explicit close by the caller is not a terminal server stop.
   expect(onStopped).not.toHaveBeenCalled()
 })
+
+test('sends heartbeat pings after auth.ok and stops them on close', () => {
+  vi.useFakeTimers()
+  const socket = createChatSocket({
+    chatId: 1,
+    getToken: () => 'token',
+    onEvent: () => undefined,
+    onStatus: () => undefined,
+  })
+  const ws = FakeWebSocket.last()
+  ws.open()
+  ws.receive({ type: 'auth.ok', chat_id: 1, user_id: 2 })
+  // A repeated auth.ok must not stack a second timer.
+  ws.receive({ type: 'auth.ok', chat_id: 1, user_id: 2 })
+
+  vi.advanceTimersByTime(25_000)
+  expect(ws.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'ping' },
+  ])
+
+  vi.advanceTimersByTime(25_000)
+  expect(ws.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'ping' },
+    { type: 'ping' },
+  ])
+
+  socket.close()
+  vi.advanceTimersByTime(60_000)
+  expect(ws.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'ping' },
+    { type: 'ping' },
+  ])
+})
+
+test('clears heartbeat on server close and resumes it after reconnect', () => {
+  vi.useFakeTimers()
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  const socket = createChatSocket({
+    chatId: 1,
+    getToken: () => 'token',
+    onEvent: () => undefined,
+    onStatus: () => undefined,
+  })
+  const first = FakeWebSocket.last()
+  first.open()
+  first.receive({ type: 'auth.ok', chat_id: 1, user_id: 2 })
+  vi.advanceTimersByTime(25_000)
+  expect(first.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'ping' },
+  ])
+
+  first.serverClose(1006)
+  vi.advanceTimersByTime(1000)
+  expect(FakeWebSocket.instances).toHaveLength(2)
+  const second = FakeWebSocket.last()
+  second.open()
+  second.receive({ type: 'auth.ok', chat_id: 1, user_id: 2 })
+  vi.advanceTimersByTime(25_000)
+
+  expect(first.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'ping' },
+  ])
+  expect(second.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'ping' },
+  ])
+  socket.close()
+})
+
+test('throttles repeated typing:true frames within the window', () => {
+  vi.useFakeTimers({ now: 1_000_000 })
+  const socket = createChatSocket({
+    chatId: 1,
+    getToken: () => 'token',
+    onEvent: () => undefined,
+    onStatus: () => undefined,
+  })
+  const ws = FakeWebSocket.last()
+  ws.open()
+
+  for (let i = 0; i < 100; i += 1) {
+    socket.sendTyping(true)
+    vi.advanceTimersByTime(10)
+  }
+
+  expect(ws.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'typing', is_typing: true },
+  ])
+  socket.close()
+})
+
+test('sends typing:false once after typing and ignores repeated false frames', () => {
+  vi.useFakeTimers({ now: 1_000_000 })
+  const socket = createChatSocket({
+    chatId: 1,
+    getToken: () => 'token',
+    onEvent: () => undefined,
+    onStatus: () => undefined,
+  })
+  const ws = FakeWebSocket.last()
+  ws.open()
+
+  socket.sendTyping(false)
+  expect(ws.sentJson()).toEqual([{ type: 'auth', token: 'token' }])
+
+  socket.sendTyping(true)
+  socket.sendTyping(false)
+  socket.sendTyping(false)
+  socket.sendTyping(false)
+
+  expect(ws.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'typing', is_typing: true },
+    { type: 'typing', is_typing: false },
+  ])
+  socket.close()
+})
+
+test('sends typing:true again after the throttle window elapses', () => {
+  vi.useFakeTimers({ now: 1_000_000 })
+  const socket = createChatSocket({
+    chatId: 1,
+    getToken: () => 'token',
+    onEvent: () => undefined,
+    onStatus: () => undefined,
+  })
+  const ws = FakeWebSocket.last()
+  ws.open()
+
+  socket.sendTyping(true)
+  vi.advanceTimersByTime(1_999)
+  socket.sendTyping(true)
+  vi.advanceTimersByTime(1)
+  socket.sendTyping(true)
+  vi.advanceTimersByTime(500)
+  socket.sendTyping(true)
+
+  expect(ws.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'typing', is_typing: true },
+    { type: 'typing', is_typing: true },
+  ])
+  socket.close()
+})
+
+test('resets typing throttle on reconnect so the first typing frame is sent', () => {
+  vi.useFakeTimers({ now: 1_000_000 })
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  const socket = createChatSocket({
+    chatId: 1,
+    getToken: () => 'token',
+    onEvent: () => undefined,
+    onStatus: () => undefined,
+  })
+  const first = FakeWebSocket.last()
+  first.open()
+  first.receive({ type: 'auth.ok', chat_id: 1, user_id: 2 })
+  socket.sendTyping(true)
+  expect(first.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'typing', is_typing: true },
+  ])
+
+  vi.advanceTimersByTime(100)
+  first.serverClose(1006)
+  vi.advanceTimersByTime(1000)
+  const second = FakeWebSocket.last()
+  second.open()
+  second.receive({ type: 'auth.ok', chat_id: 1, user_id: 2 })
+  socket.sendTyping(true)
+
+  expect(second.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'typing', is_typing: true },
+  ])
+  socket.close()
+})
+
+test('does not consume the typing throttle while the socket is not open', () => {
+  vi.useFakeTimers({ now: 1_000_000 })
+  const socket = createChatSocket({
+    chatId: 1,
+    getToken: () => 'token',
+    onEvent: () => undefined,
+    onStatus: () => undefined,
+  })
+  const ws = FakeWebSocket.last()
+
+  socket.sendTyping(true)
+  expect(ws.sent).toEqual([])
+
+  ws.open()
+  socket.sendTyping(true)
+  expect(ws.sentJson()).toEqual([
+    { type: 'auth', token: 'token' },
+    { type: 'typing', is_typing: true },
+  ])
+  socket.close()
+})

@@ -1,3 +1,4 @@
+import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -9,6 +10,7 @@ from api.v1.chat.models import Chat, Message
 from api.v1.chat.services import MessageService
 from api.v1.users.models import User
 from core.auth import create_access_token
+from core.config import settings
 from core.database import db_helper
 from main import app
 
@@ -262,3 +264,78 @@ def test_read_event_is_broadcast(ws_client, monkeypatch):
 		"user_id": customer.id,
 		"count": 5,
 	}
+
+
+def test_ws_rejects_oversized_frame(ws_client, monkeypatch):
+	user = make_user(1)
+	auth = auth_frame(user)
+	auth_size = len(json.dumps(auth).encode("utf-8"))
+	limit = max(auth_size + 10, 100)
+	monkeypatch.setattr(settings, "ws_max_message_bytes", limit)
+
+	with fake_db({1: user}, {CHAT_ID: make_chat()}):
+		with ws_client.websocket_connect(WS_API.format(chat_id=CHAT_ID)) as ws:
+			ws.send_json(auth)
+			assert ws.receive_json()["type"] == "auth.ok"
+
+			ws.send_json({"type": "ping", "pad": "x" * limit})
+			with pytest.raises(WebSocketDisconnect) as exc:
+				ws.receive_json()
+
+	assert exc.value.code == 4409
+
+
+def test_ws_rejects_oversized_auth_frame(ws_client, monkeypatch):
+	user = make_user(1)
+	auth = auth_frame(user)
+	auth_size = len(json.dumps(auth).encode("utf-8"))
+	monkeypatch.setattr(settings, "ws_max_message_bytes", max(auth_size - 10, 1))
+
+	with fake_db({1: user}, {CHAT_ID: make_chat()}):
+		with ws_client.websocket_connect(WS_API.format(chat_id=CHAT_ID)) as ws:
+			ws.send_json(auth)
+			with pytest.raises(WebSocketDisconnect) as exc:
+				ws.receive_json()
+
+	assert exc.value.code == 4409
+
+
+def test_ws_idle_timeout_closes_connection(ws_client, monkeypatch):
+	monkeypatch.setattr(settings, "ws_idle_timeout_seconds", 0.2)
+	user = make_user(1)
+
+	with fake_db({1: user}, {CHAT_ID: make_chat()}):
+		with ws_client.websocket_connect(WS_API.format(chat_id=CHAT_ID)) as ws:
+			ws.send_json(auth_frame(user))
+			assert ws.receive_json()["type"] == "auth.ok"
+
+			with pytest.raises(WebSocketDisconnect) as exc:
+				ws.receive_json()
+
+	assert exc.value.code == 4408
+
+
+def test_ws_event_rate_limit_closes_connection(ws_client, monkeypatch):
+	monkeypatch.setattr(settings, "ws_event_rate_limit", 2)
+	monkeypatch.setattr(settings, "ws_event_rate_window_seconds", 60)
+	user = make_user(1)
+
+	with fake_db({1: user}, {CHAT_ID: make_chat()}):
+		with ws_client.websocket_connect(WS_API.format(chat_id=CHAT_ID)) as ws:
+			ws.send_json(auth_frame(user))
+			assert ws.receive_json()["type"] == "auth.ok"
+
+			ws.send_json({"type": "ping"})
+			assert ws.receive_json() == {"type": "pong"}
+			ws.send_json({"type": "ping"})
+			assert ws.receive_json() == {"type": "pong"}
+
+			ws.send_json({"type": "ping"})
+			error = ws.receive_json()
+			assert error["type"] == "error"
+			assert error["error_code"] == "rate_limited"
+			assert error["retry_after"] >= 1
+			with pytest.raises(WebSocketDisconnect) as exc:
+				ws.receive_json()
+
+	assert exc.value.code == 4429

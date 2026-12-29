@@ -34,6 +34,8 @@ export interface ChatSocket {
 
 const MAX_RECONNECT_DELAY = 30_000
 const JITTER_RATIO = 0.2
+export const HEARTBEAT_INTERVAL_MS = 25_000
+export const TYPING_THROTTLE_MS = 2_000
 
 const OPEN = 1
 
@@ -129,11 +131,14 @@ function toChatEvent(frame: Record<string, unknown>): ChatEvent | null {
 export function createChatSocket(options: ChatSocketOptions): ChatSocket {
   let socket: WebSocket | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null
   let attempt = 0
   let closed = false
   let stopped = false
   let terminal = false
   let refreshedOnce = false
+  let lastTypingSent: boolean | null = null
+  let lastTypingAt = 0
 
   function clearTimer(): void {
     if (reconnectTimer !== null) {
@@ -142,11 +147,26 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
     }
   }
 
+  function clearHeartbeat(): void {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer)
+      heartbeatTimer = null
+    }
+  }
+
+  function startHeartbeat(): void {
+    clearHeartbeat()
+    heartbeatTimer = setInterval(() => {
+      send({ type: 'ping' })
+    }, HEARTBEAT_INTERVAL_MS)
+  }
+
   /** Stops for good and reports why; transient drops never come here. */
   function stop(reason: ChatSocketStopReason, message: string): void {
     stopped = true
     terminal = true
     clearTimer()
+    clearHeartbeat()
     options.onError?.(message)
     options.onStopped?.(reason)
   }
@@ -167,6 +187,7 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
       attempt = 0
       refreshedOnce = false
       options.onStatus('online')
+      startHeartbeat()
       return
     }
 
@@ -177,6 +198,9 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
   function connect(): void {
     if (closed || stopped) return
 
+    clearHeartbeat()
+    lastTypingSent = null
+    lastTypingAt = 0
     const current = new WebSocket(chatSocketUrl(options.chatId))
     socket = current
 
@@ -199,6 +223,7 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
     current.onclose = (event: CloseEvent) => {
       if (socket !== current) return
       socket = null
+      clearHeartbeat()
       options.onStatus('offline')
       if (closed || stopped) return
 
@@ -222,9 +247,12 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
     }
   }
 
-  function send(payload: Record<string, unknown>): void {
-    if (closed || stopped || socket === null || socket.readyState !== OPEN) return
+  function send(payload: Record<string, unknown>): boolean {
+    if (closed || stopped || socket === null || socket.readyState !== OPEN) {
+      return false
+    }
     socket.send(JSON.stringify(payload))
+    return true
   }
 
   connect()
@@ -234,6 +262,7 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
       closed = true
       stopped = true
       clearTimer()
+      clearHeartbeat()
       const current = socket
       socket = null
       current?.close()
@@ -247,7 +276,23 @@ export function createChatSocket(options: ChatSocketOptions): ChatSocket {
       connect()
     },
     sendTyping(isTyping: boolean) {
-      send({ type: 'typing', is_typing: isTyping })
+      if (!isTyping) {
+        if (lastTypingSent !== true) return
+        if (send({ type: 'typing', is_typing: false })) {
+          lastTypingSent = false
+          lastTypingAt = Date.now()
+        }
+        return
+      }
+
+      const now = Date.now()
+      if (lastTypingSent === true && now - lastTypingAt < TYPING_THROTTLE_MS) {
+        return
+      }
+      if (send({ type: 'typing', is_typing: true })) {
+        lastTypingSent = true
+        lastTypingAt = now
+      }
     },
     sendRead() {
       send({ type: 'read' })

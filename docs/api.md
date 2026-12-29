@@ -38,9 +38,9 @@
 | `403` | Недостаточно прав, аккаунт заблокирован, неверный `Origin` для cookie-запроса, недействительная подпись `/media` |
 | `404` | Ресурс не найден |
 | `409` | Конфликт состояния (заказ/отклик/чат уже закрыт или уже обработан, дубликат отклика, лимит/ограничение состояния) |
-| `413` | Файл больше `MEDIA_MAX_UPLOAD_SIZE_MB` |
+| `413` | Тело запроса больше `MAX_REQUEST_BODY_BYTES` (`error_code: payload_too_large`, включая ответ nginx на краю) или файл больше `MEDIA_MAX_UPLOAD_SIZE_MB` (`error_code: file_too_large`) |
 | `422` | Ошибка валидации схемы запроса |
-| `429` | Сработал rate limit (заголовок `Retry-After`) или исчерпан суточный лимит откликов (`daily_proposal_limit`; без `Retry-After`) |
+| `429` | Сработал rate limit (`error_code: rate_limited`, заголовок `Retry-After`, включая ответы nginx на краю) или исчерпан суточный лимит откликов (`daily_proposal_limit`; без `Retry-After`) |
 | `503` | `GET /health` не смог подключиться к БД (`database_unavailable`) |
 
 ## Маршруты
@@ -199,7 +199,8 @@ WebSocket-канал событий конкретного чата:
   чата как `{"type": "typing", "chat_id": ..., "user_id": ..., "is_typing": ...}`;
 - `{"type": "read"}` — помечает сообщения прочитанными и рассылает
   `{"type": "message.read", "chat_id": ..., "user_id": ..., "count": ...}`;
-- `{"type": "ping"}` — сервер отвечает `{"type": "pong"}`.
+- `{"type": "ping"}` — сервер отвечает `{"type": "pong"}`; штатный клиент
+  отправляет `ping` каждые 25 секунд, чтобы поддерживать соединение живым.
 
 Серверные события:
 
@@ -207,11 +208,21 @@ WebSocket-канал событий конкретного чата:
   (`POST /chats/{chat_id}/messages`), содержит `message`;
 - `message.read`, `typing`, `pong`, `auth.ok`;
 - `error` — например, `unknown_event` (с `event_type`), `invalid_json`,
-  `invalid_event`;
+  `invalid_event`, `rate_limited` (с `retry_after`);
 - сервис также публикует события заказов/откликов (`order.assigned`,
   `order.closed`, `order.completed_by_executor`, `proposal.created`,
   `proposal.accepted`) с индексами `user_id`/`order_id`; их получают
   подключения соответствующих пользователей/заказов.
+
+Лимиты соединения по умолчанию: размер входящего кадра — 4096 байт,
+60 событий за 10 секунд, простой — 90 секунд; они настраиваются через
+`WS_MAX_MESSAGE_BYTES`, `WS_EVENT_RATE_LIMIT`,
+`WS_EVENT_RATE_WINDOW_SECONDS` и `WS_IDLE_TIMEOUT_SECONDS`. При превышении
+лимита частоты сервер присылает `error` с `error_code: "rate_limited"` и
+`retry_after`, затем закрывает соединение. Протокольный предел uvicorn —
+`--ws-max-size 65536`: кадры больше `WS_MAX_MESSAGE_BYTES` (4096), но не
+больше 65536 байт приложение закрывает кодом `4409`, а кадры больше 65536
+байт отклоняет uvicorn кодом `1009`.
 
 Сама отправка сообщений остаётся REST-эндпоинтом. Коды закрытия:
 
@@ -220,6 +231,9 @@ WebSocket-канал событий конкретного чата:
 | `4401` | Токен не передан/недействителен/истёк, неверный первый кадр или таймаут авторизации |
 | `4403` | Пользователь не участник чата или аккаунт заблокирован |
 | `4404` | Чат не найден |
+| `4408` | Простой: клиент не присылал кадры дольше `WS_IDLE_TIMEOUT_SECONDS` (`idle_timeout`) |
+| `4409` | Входящий кадр больше `WS_MAX_MESSAGE_BYTES` байт (`message_too_large`) |
+| `4429` | Превышен лимит событий `WS_EVENT_RATE_LIMIT` за `WS_EVENT_RATE_WINDOW_SECONDS` (`rate_limited`) |
 
 ## Медиа
 

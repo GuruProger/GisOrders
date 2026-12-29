@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from typing import Annotated
 
@@ -13,6 +14,7 @@ from core.errors import (
 	ForbiddenError,
 	NotFoundError,
 )
+from core.rate_limit import SlidingWindowLimiter
 
 from ..chat.models import Chat
 from ..chat.services import MessageService
@@ -29,6 +31,9 @@ router = APIRouter(tags=["realtime"])
 CLOSE_AUTH_REQUIRED = 4401
 CLOSE_FORBIDDEN = 4403
 CLOSE_NOT_FOUND = 4404
+CLOSE_IDLE_TIMEOUT = 4408
+CLOSE_MESSAGE_TOO_LARGE = 4409
+CLOSE_RATE_LIMITED = 4429
 
 
 def _close_code(exc: AppError) -> int:
@@ -41,6 +46,29 @@ def _close_code(exc: AppError) -> int:
 	return CLOSE_AUTH_REQUIRED
 
 
+async def _receive_frame(websocket: WebSocket, *, timeout: float) -> bytes:
+	"""
+	Ждёт входящий кадр и возвращает его байты для проверки размера до JSON.
+
+	Бинарный кадр возвращается как есть, текстовый кодируется в UTF-8.
+	Разрыв соединения поднимается как WebSocketDisconnect.
+	"""
+	message = await asyncio.wait_for(websocket.receive(), timeout=timeout)
+	message_type = message.get("type")
+	if message_type == "websocket.disconnect":
+		raise WebSocketDisconnect(message.get("code", 1000))
+	if message_type != "websocket.receive":
+		raise WebSocketDisconnect()
+
+	text = message.get("text")
+	if text is not None:
+		return text.encode("utf-8")
+	data = message.get("bytes")
+	if data is not None:
+		return data
+	raise WebSocketDisconnect()
+
+
 async def _receive_auth_token(websocket: WebSocket) -> str | None:
 	"""
 	Ждёт первый кадр {"type": "auth", "token": "..."}.
@@ -49,8 +77,8 @@ async def _receive_auth_token(websocket: WebSocket) -> str | None:
 	поэтому токен приходит первым сообщением, а не в handshake.
 	"""
 	try:
-		frame = await asyncio.wait_for(
-			websocket.receive_json(),
+		raw = await _receive_frame(
+			websocket,
 			timeout=settings.ws_auth_timeout_seconds,
 		)
 	except asyncio.TimeoutError:
@@ -58,6 +86,16 @@ async def _receive_auth_token(websocket: WebSocket) -> str | None:
 		return None
 	except WebSocketDisconnect:
 		return None
+
+	if len(raw) > settings.ws_max_message_bytes:
+		await websocket.close(
+			code=CLOSE_MESSAGE_TOO_LARGE,
+			reason="message_too_large",
+		)
+		return None
+
+	try:
+		frame = json.loads(raw.decode("utf-8"))
 	except ValueError:
 		await websocket.close(code=CLOSE_AUTH_REQUIRED, reason="auth_required")
 		return None
@@ -151,6 +189,11 @@ async def chat_events(
 	
 	await manager.connect(chat_id, websocket, user_id=user.id, order_id=chat.order_id)
 	
+	rate_limiter = SlidingWindowLimiter(
+		settings.ws_event_rate_limit,
+		settings.ws_event_rate_window_seconds,
+	)
+
 	try:
 		await websocket.send_json({
 			"type": "auth.ok",
@@ -160,7 +203,44 @@ async def chat_events(
 		
 		while True:
 			try:
-				event = await websocket.receive_json()
+				raw = await _receive_frame(
+					websocket,
+					timeout=settings.ws_idle_timeout_seconds,
+				)
+			except asyncio.TimeoutError:
+				await websocket.close(
+					code=CLOSE_IDLE_TIMEOUT,
+					reason="idle_timeout",
+				)
+				break
+			except WebSocketDisconnect:
+				break
+
+			if len(raw) > settings.ws_max_message_bytes:
+				await websocket.close(
+					code=CLOSE_MESSAGE_TOO_LARGE,
+					reason="message_too_large",
+				)
+				break
+
+			allowed, retry_after = rate_limiter.allow("ws")
+			if not allowed:
+				try:
+					await websocket.send_json({
+						"type": "error",
+						"error_code": "rate_limited",
+						"retry_after": retry_after,
+					})
+				except (WebSocketDisconnect, RuntimeError):
+					break
+				await websocket.close(
+					code=CLOSE_RATE_LIMITED,
+					reason="rate_limited",
+				)
+				break
+
+			try:
+				event = json.loads(raw.decode("utf-8"))
 			except ValueError:
 				await websocket.send_json({
 					"type": "error",
