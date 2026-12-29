@@ -117,6 +117,11 @@ services:
       - /var/log/nginx
     security_opt:
       - no-new-privileges:true
+    # IP-блоклист nginx (Tor exit nodes + Spamhaus DROP), см. nginx-map.conf и
+    # scripts/update-ip-blocklists.sh. Каталог может отсутствовать на хосте:
+    # compose создаст пустой, geo останется с default 0.
+    volumes:
+      - ${IP_BLOCKLIST_DIR:-./data/ip-blocklists}:/etc/nginx/blocklists:ro
     ports:
       - "${FRONTEND_PORT:-8080}:80"
     depends_on:

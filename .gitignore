@@ -207,6 +207,9 @@ frontend/blob-report/
 # Локальные резервные копии БД и медиа
 backups/
 
+# Локальный кэш и сгенерированный nginx IP-блоклист (scripts/update-ip-blocklists.sh)
+data/ip-blocklists/
+
 # Local-only helpers and artifacts that must never be committed
 /test.html
 backend/seed_db.py
