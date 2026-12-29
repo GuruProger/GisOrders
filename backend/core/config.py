@@ -171,6 +171,53 @@ class Settings(BaseSettings):
 	register_rate_window_seconds: int = 3600
 	forgot_password_rate_limit: int = 5
 	forgot_password_rate_window_seconds: int = 3600
+	refresh_rate_limit: int = 30
+	refresh_rate_window_seconds: int = 60
+	reset_password_rate_limit: int = 10
+	reset_password_rate_window_seconds: int = 900
+	verify_email_rate_limit: int = 10
+	verify_email_rate_window_seconds: int = 900
+	order_write_rate_limit: int = 30
+	order_write_rate_window_seconds: int = 60
+	message_rate_limit: int = 60
+	message_rate_window_seconds: int = 60
+
+	@field_validator(
+		"login_rate_limit",
+		"login_rate_window_seconds",
+		"register_rate_limit",
+		"register_rate_window_seconds",
+		"forgot_password_rate_limit",
+		"forgot_password_rate_window_seconds",
+		"refresh_rate_limit",
+		"refresh_rate_window_seconds",
+		"reset_password_rate_limit",
+		"reset_password_rate_window_seconds",
+		"verify_email_rate_limit",
+		"verify_email_rate_window_seconds",
+		"order_write_rate_limit",
+		"order_write_rate_window_seconds",
+		"message_rate_limit",
+		"message_rate_window_seconds",
+	)
+	@classmethod
+	def validate_rate_limit_values(cls, value: int, info) -> int:
+		if value <= 0:
+			raise ValueError(f"{info.field_name.upper()} должен быть больше 0")
+		return value
+
+	# Глобальный предел размера тела HTTP-запроса в байтах. Должен вмещать
+	# multipart-загрузку с запасом сверх MEDIA_MAX_UPLOAD_SIZE_MB.
+	max_request_body_bytes: int = Field(
+		default=10 * 1024 * 1024, alias="MAX_REQUEST_BODY_BYTES"
+	)
+
+	@field_validator("max_request_body_bytes")
+	@classmethod
+	def validate_max_request_body_bytes(cls, value: int) -> int:
+		if value <= 0:
+			raise ValueError("MAX_REQUEST_BODY_BYTES должен быть больше 0")
+		return value
 	
 	# VAPID для Web Push уведомлений
 	vapid_public_key: str | None = Field(default=None, alias="VAPID_PUBLIC_KEY")
@@ -270,7 +317,41 @@ class Settings(BaseSettings):
 		return self
 	
 	# WebSocket: сколько ждать кадр авторизации после подключения
-	ws_auth_timeout_seconds: float = 10.0
+	ws_auth_timeout_seconds: float = Field(
+		default=10.0, alias="WS_AUTH_TIMEOUT_SECONDS"
+	)
+	# Максимальный размер входящего кадра и частота событий одного соединения.
+	ws_max_message_bytes: int = Field(default=4096, alias="WS_MAX_MESSAGE_BYTES")
+	ws_event_rate_limit: int = Field(default=60, alias="WS_EVENT_RATE_LIMIT")
+	ws_event_rate_window_seconds: int = Field(
+		default=10, alias="WS_EVENT_RATE_WINDOW_SECONDS"
+	)
+	# Сколько можно не присылать ни одного кадра до закрытия соединения.
+	# Клиент шлёт ping каждые 25 секунд, поэтому 90 секунд дают запас на сбои.
+	ws_idle_timeout_seconds: float = Field(
+		default=90.0, alias="WS_IDLE_TIMEOUT_SECONDS"
+	)
+
+	@field_validator(
+		"ws_auth_timeout_seconds",
+		"ws_idle_timeout_seconds",
+	)
+	@classmethod
+	def validate_ws_timeout(cls, value: float, info) -> float:
+		if value <= 0:
+			raise ValueError(f"{info.field_name.upper()} должен быть больше 0")
+		return value
+
+	@field_validator(
+		"ws_max_message_bytes",
+		"ws_event_rate_limit",
+		"ws_event_rate_window_seconds",
+	)
+	@classmethod
+	def validate_ws_limit(cls, value: int, info) -> int:
+		if value <= 0:
+			raise ValueError(f"{info.field_name.upper()} должен быть больше 0")
+		return value
 	
 	# CORS
 	# API аутентифицируется Bearer-токеном, поэтому credentialed-запросы не нужны:

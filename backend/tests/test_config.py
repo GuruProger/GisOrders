@@ -170,6 +170,57 @@ def test_upload_and_photo_limits_defaults():
 	assert settings.max_photos_per_order == 5
 
 
+def test_security_rate_limit_and_ws_defaults():
+	settings = Settings(DB_URL=DB_URL, JWT_SECRET_KEY="x" * 32)
+	assert settings.refresh_rate_limit == 30
+	assert settings.refresh_rate_window_seconds == 60
+	assert settings.reset_password_rate_limit == 10
+	assert settings.reset_password_rate_window_seconds == 900
+	assert settings.verify_email_rate_limit == 10
+	assert settings.verify_email_rate_window_seconds == 900
+	assert settings.order_write_rate_limit == 30
+	assert settings.order_write_rate_window_seconds == 60
+	assert settings.message_rate_limit == 60
+	assert settings.message_rate_window_seconds == 60
+	assert settings.max_request_body_bytes == 10 * 1024 * 1024
+	assert settings.ws_max_message_bytes == 4096
+	assert settings.ws_event_rate_limit == 60
+	assert settings.ws_event_rate_window_seconds == 10
+	assert settings.ws_idle_timeout_seconds == 90.0
+	assert settings.ws_auth_timeout_seconds == 10.0
+
+
+@pytest.mark.parametrize(
+	"field",
+	[
+		"refresh_rate_limit",
+		"refresh_rate_window_seconds",
+		"reset_password_rate_limit",
+		"reset_password_rate_window_seconds",
+		"verify_email_rate_limit",
+		"verify_email_rate_window_seconds",
+		"order_write_rate_limit",
+		"order_write_rate_window_seconds",
+		"message_rate_limit",
+		"message_rate_window_seconds",
+		"MAX_REQUEST_BODY_BYTES",
+		"WS_MAX_MESSAGE_BYTES",
+		"WS_EVENT_RATE_LIMIT",
+		"WS_EVENT_RATE_WINDOW_SECONDS",
+		"WS_IDLE_TIMEOUT_SECONDS",
+		"WS_AUTH_TIMEOUT_SECONDS",
+	],
+)
+@pytest.mark.parametrize("value", [0, -1])
+def test_new_limits_reject_non_positive_values(field, value):
+	with pytest.raises(ValidationError):
+		Settings(
+			DB_URL=DB_URL,
+			JWT_SECRET_KEY="x" * 32,
+			**{field: value},
+		)
+
+
 def test_media_signing_defaults_to_jwt_secret():
 	settings = Settings(DB_URL=DB_URL, JWT_SECRET_KEY="x" * 32)
 	assert settings.media_url_ttl_seconds == 86400
