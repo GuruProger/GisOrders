@@ -1,7 +1,7 @@
 import fakeredis.aioredis
 import pytest
 
-from core.rate_limit import RateLimiter
+from core.rate_limit import RateLimiter, SlidingWindowLimiter
 
 
 def make_redis() -> fakeredis.aioredis.FakeRedis:
@@ -47,6 +47,38 @@ async def test_in_memory_limiter_scopes_keys():
 	assert (await limiter.allow("first", now=1000.0))[0] is True
 	assert (await limiter.allow("second", now=1000.0))[0] is True
 	assert (await limiter.allow("first", now=1000.0))[0] is False
+
+
+def test_in_memory_limiter_drops_stale_keys_when_full():
+	"""После истечения окна устаревшие ключи удаляются при следующем allow."""
+	limiter = SlidingWindowLimiter(limit=1, window_seconds=60, max_keys=3)
+	for index in range(3):
+		allowed, _ = limiter.allow(f"old-{index}", now=1000.0)
+		assert allowed is True
+
+	allowed, _ = limiter.allow("fresh", now=1061.0)
+
+	assert allowed is True
+	assert list(limiter._events) == ["fresh"]
+
+
+@pytest.mark.asyncio
+async def test_in_memory_limiter_bounds_storage_with_max_keys():
+	"""Число ключей ограничено max_keys, а счётчик активного ключа работает."""
+	limiter = RateLimiter(limit=2, window_seconds=60, max_keys=5)
+
+	for index in range(50):
+		allowed, _ = await limiter.allow(f"key-{index}", now=1000.0)
+		assert allowed is True
+
+	events = limiter._memory._events
+	assert len(events) <= 5
+	assert "key-49" in events
+
+	allowed, _ = await limiter.allow("key-49", now=1000.0)
+	assert allowed is True
+	allowed, _ = await limiter.allow("key-49", now=1000.0)
+	assert allowed is False
 
 
 @pytest.mark.asyncio

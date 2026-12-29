@@ -14,6 +14,10 @@ from core.redis import create_redis_client
 
 logger = logging.getLogger(__name__)
 
+# Предел числа ключей в in-memory fallback, чтобы уникальные ключи
+# (например, подмена IP/субъекта) не приводили к неограниченному росту памяти.
+DEFAULT_MAX_KEYS = 10_000
+
 # Атомарно проверяет и обновляет скользящее окно в Redis.
 # KEYS[1] - ключ счётчика, ARGV - now, window_seconds, limit, member.
 RATE_LIMIT_SCRIPT = """
@@ -51,12 +55,17 @@ class SlidingWindowLimiter:
 	
 	limit: int
 	window_seconds: int
+	max_keys: int = DEFAULT_MAX_KEYS
 	_events: dict[str, deque[float]] = field(default_factory=dict)
 	
 	def allow(self, key: str, now: float | None = None) -> tuple[bool, int]:
 		"""Возвращает (разрешено, через сколько секунд повторить)."""
 		current = time.monotonic() if now is None else now
-		events = self._events.setdefault(key, deque())
+		events = self._events.get(key)
+		if events is None:
+			self._make_room(current)
+			events = deque()
+			self._events[key] = events
 		threshold = current - self.window_seconds
 		
 		while events and events[0] <= threshold:
@@ -69,6 +78,22 @@ class SlidingWindowLimiter:
 		events.append(current)
 		return True, 0
 	
+	def _make_room(self, current: float) -> None:
+		"""Освобождает место под новый ключ, не трогая активные без нужды."""
+		if len(self._events) < self.max_keys:
+			return
+		threshold = current - self.window_seconds
+		stale = [
+			existing
+			for existing, events in self._events.items()
+			if not events or events[-1] <= threshold
+		]
+		for existing in stale:
+			del self._events[existing]
+		while len(self._events) >= self.max_keys:
+			oldest = min(self._events, key=lambda existing: self._events[existing][-1])
+			del self._events[oldest]
+
 	def reset(self) -> None:
 		self._events.clear()
 
@@ -88,11 +113,12 @@ class RateLimiter:
 			limit: int,
 			window_seconds: int,
 			redis_client: Optional[Redis] = None,
+			max_keys: int = DEFAULT_MAX_KEYS,
 	) -> None:
 		self.limit = limit
 		self.window_seconds = window_seconds
 		self._redis = redis_client
-		self._memory = SlidingWindowLimiter(limit, window_seconds)
+		self._memory = SlidingWindowLimiter(limit, window_seconds, max_keys=max_keys)
 	
 	async def allow(self, key: str, now: float | None = None) -> tuple[bool, int]:
 		"""Возвращает (разрешено, через сколько секунд повторить)."""
